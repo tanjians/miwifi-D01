@@ -1,0 +1,8 @@
+# 严禁将包含 MAC / ART 校准数据 / 序列号的原厂分区备份提交到仓库
+stock-backup/
+*.bin
+*.ubi
+*.itb
+*.tar.gz
+*.tgz
+.DS_Store

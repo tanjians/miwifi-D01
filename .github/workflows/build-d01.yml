@@ -106,6 +106,15 @@ jobs:
           cd openwrt
           make defconfig
 
+      - name: Cache OpenWrt dl directory
+        uses: actions/cache@v4
+        with:
+          path: openwrt/dl
+          key: openwrt-dl-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-${{ hashFiles('configs/*.config', 'scripts/*.sh') }}
+          restore-keys: |
+            openwrt-dl-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-
+            openwrt-dl-
+
       - name: Download source tarballs
         working-directory: openwrt
         run: |
@@ -116,7 +125,7 @@ jobs:
         working-directory: openwrt
         run: |
           echo "使用 $(nproc) 线程编译..."
-          make -j"$(nproc)" V=s || make -j1 V=s
+          make -j"$(nproc)" || make -j1 V=s
 
       - name: Verify image sizes and generate checksums
         id: images
@@ -131,11 +140,18 @@ jobs:
           ls -lh
 
           # 校验分区硬上限: kernel0 <= 4 MiB, rootfs0 (ubi) <= 32 MiB
+          # 仅校验真正写入 Flash 的 *-zImage.itb（排除 initramfs-zImage.itb）
           KERNEL_MAX=$((4 * 1024 * 1024))
           UBI_MAX=$((32 * 1024 * 1024))
 
           for f in *zImage.itb; do
             [ -f "$f" ] || continue
+            case "$f" in
+              *initramfs*)
+                echo "跳过内存启动测试镜像: $f"
+                continue
+                ;;
+            esac
             SZ=$(stat -c%s "$f")
             echo "Kernel 镜像 $f: ${SZ} bytes (上限 ${KERNEL_MAX})"
             if [ "${SZ}" -gt "${KERNEL_MAX}" ]; then
@@ -155,6 +171,7 @@ jobs:
           done
 
       - name: Upload firmware artifacts
+        if: ${{ !cancelled() && hashFiles('release-assets/*') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: openwrt-miwifi-d01-${{ github.run_number }}
