@@ -16,17 +16,23 @@
    ```sh
    opkg list-installed | grep -E 'batman-adv|batctl|usteer|open-plc-utils|wpad'
    ```
-2. **启用 QCA7550 PLC 电力线闭源固件**：
-   - 按 [FLASHING_AND_BACKUP.md](./FLASHING_AND_BACKUP.md) 安装 `d01-plc` 包（或加载已备份在 `stock-backup/` 中的 `mac-release-X.nvm` 与对应 `.pib`）。
-   - 确保多台 D01 的 PLC 配对密钥（NMK）一致，能通过电力线互访。
+2. **确认内置的 QCA7550 PLC 电力线服务已运行**：
+   - 本仓库固件已内置 `mac-release-X.nvm`、`QCA7550_D01.pib` 以及 `/etc/init.d/d01-plc` 常驻服务（`plchost`），开机自动下发固件并读取 `0:ART` 偏移 `0x12` 的本机 MAC。
+   - 编辑 `/etc/config/d01-plc`，在**所有参与电力组网的 D01 上设置相同的 `nmk` 密钥**（如不设，可先用 `plctool -i plc0 -I` 查看默认状态）：
+     ```sh
+     uci set d01-plc.settings.nmk='C1:17:DE:71:34:FF:B1:73:47:E7:3D:81:0E:98:EC:04'
+     uci commit d01-plc
+     /etc/init.d/d01-plc restart
+     ```
+   - 替换完成后可再用 `plctool -i plc0 -I` 确认本机与对端 PLC 节点已发现并联通。
 3. **在每台 D01 上查看实际网口名称**：
    ```sh
    ip -br link
    bridge link
    ```
-   > 以下模板使用占位符，请按你实际看到的端口名替换：
-   > - `eth_wired`：你专门用作**有线回程**的网口（或独立 VLAN 子接口，如 `lan2.10` / `wan.10`）
-   > - `eth_plc`：QCA7550 对应的 **PLC 电力线接口**（挂在交换机 MAC5 / RGMII 上）
+   > 以下模板说明：
+   > - `eth_wired`：请替换为你实际用作**有线回程**的网口（或独立 VLAN 子接口，如 `lan2.10` / `wan.10`）
+   > - `plc0`：QCA7550 对应的 **PLC 电力线接口**（挂在交换机 MAC5 / RGMII 上）
    > - **不要**把已经交给 `bat0` 的回程物理口同时留在 `br-lan` 的 `ports` 里，否则会环路。
 
 ---
@@ -71,7 +77,7 @@ config interface 'mesh_wired'
 config interface 'mesh_plc'
 	option proto 'batadv_hardif'
 	option master 'bat0'
-	option device 'eth_plc'          # 替换为实际 PLC 对应接口
+	option device 'plc0'             # QCA7550 对应 PLC 接口
 	option mtu '1560'
 	option throughput_override '200mbit'   # 建议按实测调整为 150mbit ~ 300mbit
 
@@ -85,7 +91,7 @@ config interface 'mesh_wifi'
 config device
 	option name 'br-lan'
 	option type 'bridge'
-	list ports 'lan1'                # 普通有线终端/上联爱快口（勿与 eth_wired/eth_plc 重复）
+	list ports 'lan1'                # 普通有线终端/上联爱快口（勿与 eth_wired/plc0 重复）
 	list ports 'bat0'
 
 config interface 'lan'
@@ -181,6 +187,6 @@ batctl tg
 
 **验收标准**：
 - **全部连通时**：`batctl o` 应优先走千兆有线回程口 `eth_wired`。
-- **拔掉有线回程**：几秒内自动切换到 `eth_plc`（电力线），ping 爱快主路由不掉或仅丢 1–2 包。
+- **拔掉有线回程**：几秒内自动切换到 `plc0`（电力线），ping 爱快主路由不掉或仅丢 1–2 包。
 - **断开 PLC 或电力干扰过大**：自动切换到 `mesh_5g`（无线回程）。
 - **插回网线**：自动平滑回切到 `eth_wired`。

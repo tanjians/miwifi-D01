@@ -12,7 +12,7 @@
 - **基础运维工具**：SSH（Dropbear）、`openssh-sftp-server`、`curl`、`htop`、`iperf3`、`luci-app-ttyd`、`ca-certificates`
 - **异地组网**：内置内核态 **WireGuard**；工作流可选勾选 **ZeroTier**
 - **DNS 与代理**：默认包含 **SmartDNS** 与 **PassWall 轻量框架**（含 `shadowsocks-libev-client` 与 `chinadns-ng`），控制体积安全落在 32 MiB 以内
-- **PLC 电力线**：默认包含 `open-plc-utils` 工具（闭源固件包需另行安装，见刷机手册）
+- **PLC 电力线**：已内置 `mac-release-X.nvm`、`QCA7550_D01.pib`、`open-plc-utils-{plchost,modpib,plctool}` 及 `/etc/init.d/d01-plc` 常驻加载服务（私有仓库自用，开机自动初始化 QCA7550）
 
 ## 关于 32 MiB 分区上限（重要）
 

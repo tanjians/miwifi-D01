@@ -1,0 +1,8 @@
+config d01-plc 'settings'
+	option enabled '1'
+	option interface 'plc0'
+	# MAC 写入 PIB，留空则自动读取 0:ART 偏移 0x12 的本机硬件 MAC
+	# option mac '50:d2:f5:00:00:00'
+	# 电力线网络密钥（NMK，可通过 plctool -i plc0 -I 查看）。
+	# 多台 D01 填写相同 NMK 并重启 d01-plc 服务即可通过电力线组网。
+	# option nmk 'C1:17:DE:71:34:FF:B1:73:47:E7:3D:81:0E:98:EC:04'

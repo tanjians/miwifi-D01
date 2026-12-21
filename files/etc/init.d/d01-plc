@@ -1,0 +1,68 @@
+#!/bin/sh /etc/rc.common
+# Userspace support for the flashless QCA7550 powerline chip of the
+# Xiaomi MiWiFi Mesh D01 (adapted from stas2z/openwrt d01-plc).
+
+START=96
+STOP=10
+USE_PROCD=1
+
+FW_DIR=/lib/firmware/plc/7500
+RUN_DIR=/var/run/d01-plc
+
+. /lib/functions.sh
+
+start_service() {
+	local enabled interface mac nmk
+
+	config_load d01-plc
+	config_get_bool enabled settings enabled 1
+	config_get interface settings interface plc0
+	config_get mac settings mac ""
+	config_get nmk settings nmk ""
+
+	[ "$enabled" = 1 ] || return 0
+
+	[ -r "$FW_DIR/mac-release-X.nvm" ] && [ -r "$FW_DIR/QCA7550_D01.pib" ] || {
+		logger -t d01-plc "missing firmware or PIB in $FW_DIR"
+		return 1
+	}
+
+	if [ -z "$mac" ]; then
+		. /lib/functions/system.sh
+		mac=$(mtd_get_mac_binary "0:ART" 0x12)
+	fi
+	# 当 plc0 加入桥接或 bat0 后，芯片原始帧需在 master 接口上监听
+	if [ -e "/sys/class/net/$interface/master" ]; then
+		interface=$(basename "$(readlink "/sys/class/net/$interface/master")")
+	fi
+
+	case "$mac" in
+		''|00:00:00:00:00:00|ff:ff:ff:ff:ff:ff)
+			logger -t d01-plc "no usable MAC address"
+			return 1 ;;
+	esac
+
+	mkdir -p -m 700 "$RUN_DIR" || return 1
+	cp "$FW_DIR/QCA7550_D01.pib" "$RUN_DIR/boot.pib" || return 1
+	/usr/bin/modpib -M "$mac" "$RUN_DIR/boot.pib" || return 1
+
+	# QCA7550 仅在 RAM 中保存状态，每次启动均需按配置重设 NMK 密钥
+	if [ -n "$nmk" ]; then
+		/usr/bin/modpib -N "$nmk" "$RUN_DIR/boot.pib" || return 1
+	fi
+
+	ip link set dev "$interface" up || return 1
+
+	# plchost 常驻监听，在芯片上电或 PLC 单独复位时自动下发固件与 PIB
+	procd_open_instance
+	procd_set_param command /usr/bin/plchost -i "$interface" \
+		-N "$FW_DIR/mac-release-X.nvm" -P "$RUN_DIR/boot.pib" \
+		-n "$RUN_DIR/user.nvm" -p "$RUN_DIR/user.pib"
+	procd_set_param respawn 3600 5 5
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+stop_service() {
+	ip link set dev "$(uci -q get d01-plc.settings.interface || echo plc0)" down 2>/dev/null
+}

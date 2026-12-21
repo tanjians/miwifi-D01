@@ -27,4 +27,9 @@ for radio in $(uci show wireless | grep "=wifi-device" | cut -d'.' -f2 | cut -d'
 done
 uci commit wireless
 
+# 5. 默认启用内置的 d01-plc 服务（开机自动为 QCA7550 下发 NVM/PIB 固件）
+if [ -x /etc/init.d/d01-plc ]; then
+  /etc/init.d/d01-plc enable
+fi
+
 exit 0
