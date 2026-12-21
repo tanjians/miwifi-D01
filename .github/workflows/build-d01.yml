@@ -105,6 +105,8 @@ jobs:
 
           cd openwrt
           make defconfig
+          echo "=== 关键包最终状态 ==="
+          grep -E 'CONFIG_PACKAGE_(geoview|luci-app-passwall_INCLUDE_Geoview|kmod-batman-adv|batctl-default|open-plc-utils)=' .config || true
 
       - name: Cache OpenWrt dl directory
         uses: actions/cache@v4
