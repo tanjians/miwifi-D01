@@ -121,7 +121,8 @@ jobs:
         working-directory: openwrt
         run: |
           make download -j8
-          find dl -size -1024c -exec ls -l {} \; -delete
+          # 仅清理 dl/ 顶层损坏的下载文件，避免误删 dl/go-mod-cache/ 内 <1KB 的 Go 源码文件
+          find dl -maxdepth 1 -type f -size -1024c -exec ls -l {} \; -delete
 
       - name: Compile firmware
         working-directory: openwrt
