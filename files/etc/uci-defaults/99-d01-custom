@@ -1,0 +1,30 @@
+#!/bin/sh
+# Xiaomi MiWiFi Mesh D01 首启初始化配置（仅首次启动执行）
+
+# 1. 基础系统设置：主机名、时区、NTP、中文界面
+uci set system.@system[0].hostname='MiWiFi-D01'
+uci set system.@system[0].zonename='Asia/Shanghai'
+uci set system.@system[0].timezone='CST-8'
+uci commit system
+
+if uci -q get luci.main >/dev/null; then
+  uci set luci.main.lang='zh_cn'
+  uci commit luci
+fi
+
+# 2. LAN 管理地址（默认与小米原厂一致：192.168.31.1）
+uci set network.lan.ipaddr='192.168.31.1'
+uci set network.lan.netmask='255.255.255.0'
+uci commit network
+
+# 3. 启用软件流量卸载（Flow Offloading），提升 IPQ4019 转发性能
+uci set firewall.@defaults[0].flow_offloading='1'
+uci commit firewall
+
+# 4. 无线国家码设置为 CN（默认不强制开启密码未设的 Wi-Fi，保留安全默认值）
+for radio in $(uci show wireless | grep "=wifi-device" | cut -d'.' -f2 | cut -d'=' -f1); do
+  uci set "wireless.${radio}.country=CN"
+done
+uci commit wireless
+
+exit 0
