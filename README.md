@@ -8,7 +8,7 @@
 - **默认管理地址**：`http://192.168.31.1`（与小米原厂保持一致，可在云编译参数中覆盖）
 - **时区与语言**：`Asia/Shanghai` + LuCI 中文界面 + **Argon 主题**
 - **原厂等价功能**：IPv6、防火墙/端口转发、DDNS、UPnP、SQM QoS、流量监控（`nlbwmon`）、网络唤醒（`wol`）、多 SSID 访客网络
-- **Mesh 与无缝漫游**：`wpad-mesh-openssl`（802.11s + 802.11k/v/r）+ `usteer`
+- **Mesh 与无缝漫游**：`wpad-mesh-openssl`（802.11s + 802.11k/v/r）+ `usteer` + `batman-adv`（`kmod-batman-adv` + `batctl-default`，支持有线/PLC/无线三链路混合回程防环与选优）
 - **基础运维工具**：SSH（Dropbear）、`openssh-sftp-server`、`curl`、`htop`、`iperf3`、`luci-app-ttyd`、`ca-certificates`
 - **异地组网**：内置内核态 **WireGuard**；工作流可选勾选 **ZeroTier**
 - **DNS 与代理**：默认包含 **SmartDNS** 与 **PassWall 轻量框架**（含 `shadowsocks-libev-client` 与 `chinadns-ng`），控制体积安全落在 32 MiB 以内
@@ -48,7 +48,8 @@ D01 的 `rootfs0`（`ubi`）分区硬上限为 **32 MiB（32768 KiB）**，内�
 │   ├── apply-pr.sh                  # 应用 openwrt/openwrt#27704
 │   └── feeds-custom.sh              # 注入第三方 feeds
 └── docs/
-    └── FLASHING_AND_BACKUP.md       # 分区备份、免拆机/UART 刷机与回滚手册
+    ├── FLASHING_AND_BACKUP.md       # 分区备份、免拆机/UART 刷机与回滚手册
+    └── MESH_AP_SETUP.md             # 爱快主路由 + D01 哑 AP + 三链路混合 Mesh 配置指南
 ```
 
 ## 刷机与备份
