@@ -240,7 +240,7 @@ do_interfaces() {
 			[ -e "$dev" ] || continue
 			name=$(basename "$dev")
 			case "$name" in
-				lo|bat*|br-*|phy*|wlan*|mon*|pppoe*|wg*|tun*|tap*|sit*|ip6tnl*|gre*)
+				lo|eth0|bat*|br-*|phy*|wlan*|mon*|pppoe*|wg*|tun*|tap*|sit*|ip6tnl*|gre*)
 					continue
 					;;
 			esac

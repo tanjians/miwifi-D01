@@ -125,6 +125,7 @@ jobs:
             echo "::error::CONFIG_IB=y 未生效，请检查依赖项!"
             exit 1
           }
+          grep -E 'CONFIG_(LUCI_LANG_zh_Hans|PACKAGE_luci-i18n-base-zh-cn)=' .config || true
           grep -E 'CONFIG_PACKAGE_(geoview|luci-app-passwall_INCLUDE_Geoview|kmod-batman-adv|batctl-default|open-plc-utils)=' .config || true
           grep -E 'CONFIG_PACKAGE_open-plc-utils-(plchost|modpib|plctool)=' .config || true
 
