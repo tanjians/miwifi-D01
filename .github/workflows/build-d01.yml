@@ -107,12 +107,18 @@ jobs:
           if [ "${{ inputs.include_zerotier }}" = "true" ]; then
             echo "CONFIG_PACKAGE_zerotier=y" >> openwrt/.config
           fi
-          # 开启 ccache 加速后续编译（缓存存于 openwrt/.ccache）
+          # 开启 ccache 加速后续编译（CONFIG_CCACHE 依赖 CONFIG_DEVEL=y，缓存存于 openwrt/.ccache）
+          echo "CONFIG_DEVEL=y" >> openwrt/.config
           echo "CONFIG_CCACHE=y" >> openwrt/.config
 
           cd openwrt
           make defconfig
           echo "=== 关键包最终状态 ==="
+          grep -E 'CONFIG_(DEVEL|CCACHE)=' .config || true
+          grep -qx 'CONFIG_CCACHE=y' .config || {
+            echo "::error::CONFIG_CCACHE=y 未生效，请检查依赖项!"
+            exit 1
+          }
           grep -E 'CONFIG_PACKAGE_(geoview|luci-app-passwall_INCLUDE_Geoview|kmod-batman-adv|batctl-default|open-plc-utils)=' .config || true
           grep -E 'CONFIG_PACKAGE_open-plc-utils-(plchost|modpib|plctool)=' .config || true
 
@@ -129,8 +135,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: openwrt/.ccache
-          key: openwrt-ccache-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-${{ hashFiles('configs/*.config', 'scripts/*.sh') }}
+          key: openwrt-ccache-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-${{ hashFiles('configs/*.config', 'scripts/*.sh') }}-${{ github.run_id }}
           restore-keys: |
+            openwrt-ccache-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-${{ hashFiles('configs/*.config', 'scripts/*.sh') }}-
             openwrt-ccache-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-
             openwrt-ccache-
 
@@ -141,9 +148,10 @@ jobs:
             openwrt/staging_dir/host
             openwrt/staging_dir/hostpkg
             openwrt/staging_dir/toolchain-*
-          key: openwrt-staging-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}
+          key: openwrt-staging-ccache-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}
           restore-keys: |
-            openwrt-staging-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-
+            openwrt-staging-ccache-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-
+            openwrt-staging-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}
 
       - name: Download source tarballs
         working-directory: openwrt
