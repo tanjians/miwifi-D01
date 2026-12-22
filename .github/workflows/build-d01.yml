@@ -102,6 +102,8 @@ jobs:
           if [ "${{ inputs.include_zerotier }}" = "true" ]; then
             echo "CONFIG_PACKAGE_zerotier=y" >> openwrt/.config
           fi
+          # 开启 ccache 加速后续编译（缓存存于 openwrt/.ccache）
+          echo "CONFIG_CCACHE=y" >> openwrt/.config
 
           cd openwrt
           make defconfig
@@ -118,6 +120,26 @@ jobs:
             openwrt-dl-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-
             openwrt-dl-
 
+      - name: Cache OpenWrt ccache
+        uses: actions/cache@v4
+        with:
+          path: openwrt/.ccache
+          key: openwrt-ccache-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-${{ hashFiles('configs/*.config', 'scripts/*.sh') }}
+          restore-keys: |
+            openwrt-ccache-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-
+            openwrt-ccache-
+
+      - name: Cache OpenWrt host and toolchain staging_dir
+        uses: actions/cache@v4
+        with:
+          path: |
+            openwrt/staging_dir/host
+            openwrt/staging_dir/hostpkg
+            openwrt/staging_dir/toolchain-*
+          key: openwrt-staging-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}
+          restore-keys: |
+            openwrt-staging-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-
+
       - name: Download source tarballs
         working-directory: openwrt
         run: |
@@ -130,6 +152,10 @@ jobs:
         run: |
           echo "使用 $(nproc) 线程编译..."
           make -j"$(nproc)" || make -j1 V=s
+          if [ -x staging_dir/host/bin/ccache ]; then
+            echo "=== ccache 统计 ==="
+            CCACHE_DIR="$PWD/.ccache" staging_dir/host/bin/ccache -s || true
+          fi
 
       - name: Verify image sizes and generate checksums
         id: images
