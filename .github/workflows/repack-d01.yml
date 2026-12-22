@@ -85,8 +85,11 @@ jobs:
         run: |
           PKGS=""
           if [ -f ib-assets/selected-packages.txt ]; then
-            # 过滤掉纯内核模块汇总/虚包以外的列表，交由 ImageBuilder 自动解析依赖
-            PKGS=$(tr '\n' ' ' < ib-assets/selected-packages.txt)
+            # 过滤掉 Kconfig 子选项（含下划线或全大写字母），并显式排除被替换的默认包
+            FILTERED=$(grep -E '^[a-z0-9][a-z0-9.+-]*$' ib-assets/selected-packages.txt \
+              | grep -vxE 'dnsmasq|wpad-basic-mbedtls' \
+              | tr '\n' ' ')
+            PKGS="${FILTERED} -dnsmasq -wpad-basic-mbedtls"
           fi
           echo "开始 ImageBuilder 快速打包..."
           make -C ib image \

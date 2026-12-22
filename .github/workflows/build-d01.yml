@@ -231,10 +231,14 @@ jobs:
             echo "::warning::未找到 openwrt-imagebuilder-* 产物"
             exit 0
           }
-          # 导出本轮已选中的包清单（过滤 _INCLUDE_ 子选项），供 repack-d01.yml 保持包集合一致
-          sed -n 's/^CONFIG_PACKAGE_\([^=]*\)=y$/\1/p' openwrt/.config \
-            | grep -v '_INCLUDE_' \
-            | sort -u > ib-assets/selected-packages.txt
+          # 优先从官方 .manifest 导出精确包清单（100% 真实包名，零 Kconfig 噪音）
+          MANIFEST=$(ls "${OUT_DIR}"/*miwifi-mesh-d01*.manifest | head -n 1 || true)
+          if [ -n "${MANIFEST}" ] && [ -f "${MANIFEST}" ]; then
+            awk '{print $1}' "${MANIFEST}" | sort -u > ib-assets/selected-packages.txt
+          else
+            sed -n 's/^CONFIG_PACKAGE_\([a-z0-9][a-z0-9.+-]*\)=y$/\1/p' openwrt/.config \
+              | sort -u > ib-assets/selected-packages.txt
+          fi
           echo "已导出 $(wc -l < ib-assets/selected-packages.txt) 个包名"
           ls -lh ib-assets/
 
