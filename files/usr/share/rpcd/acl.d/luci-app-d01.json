@@ -1,0 +1,29 @@
+{
+	"luci-app-d01": {
+		"description": "Grant access to D01 Mesh & PLC management UI",
+		"read": {
+			"ubus": {
+				"luci.d01": [
+					"status",
+					"plc_info",
+					"interfaces",
+					"get_wizard",
+					"export_profile",
+					"backup_info",
+					"gen_nmk"
+				]
+			},
+			"uci": [ "d01-plc", "network", "wireless", "dhcp", "system", "usteer" ]
+		},
+		"write": {
+			"ubus": {
+				"luci.d01": [
+					"apply_wizard",
+					"rollback_wizard",
+					"restart_plc"
+				]
+			},
+			"uci": [ "d01-plc", "network", "wireless", "dhcp", "system" ]
+		}
+	}
+}

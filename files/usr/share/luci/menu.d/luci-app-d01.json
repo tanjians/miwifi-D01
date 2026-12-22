@@ -1,0 +1,36 @@
+{
+	"admin/d01": {
+		"title": "D01 组网",
+		"order": 55,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-d01" ]
+		}
+	},
+	"admin/d01/overview": {
+		"title": "状态总览",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "d01/overview"
+		}
+	},
+	"admin/d01/wizard": {
+		"title": "Mesh 哑 AP 向导",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "d01/wizard"
+		}
+	},
+	"admin/d01/plc": {
+		"title": "PLC 电力线",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "d01/plc"
+		}
+	}
+}

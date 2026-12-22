@@ -13,6 +13,7 @@
 - **异地组网**：内置内核态 **WireGuard**；工作流可选勾选 **ZeroTier**
 - **DNS 与代理**：默认包含 **SmartDNS** 与 **PassWall 轻量框架**（含 `shadowsocks-libev-client` 与 `chinadns-ng`，已关闭 `geoview` 与大体积内核），控制体积安全落在 32 MiB 以内
 - **PLC 电力线**：已内置 `mac-release-X.nvm`、`QCA7550_D01.pib`、`open-plc-utils-{plchost,modpib,plctool}` 及 `/etc/init.d/d01-plc` 常驻加载服务（私有仓库自用，开机自动初始化 QCA7550）
+- **D01 组网定制 Web 界面**：原生 LuCI JS 模块（零额外依赖、适配 Argon 主题），菜单 **「D01 组网」** 包含 **状态总览**（`batctl`/`plctool` 实时看板）、**Mesh 哑 AP 向导**（默认按副节点无有线回程设计、防环校验、口令导入导出与一键回滚）及 **PLC 电力线** 管理页
 
 ## 关于 32 MiB 分区上限（重要）
 
