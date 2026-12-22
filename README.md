@@ -11,7 +11,7 @@
 - **Mesh 与无缝漫游**：`wpad-mesh-openssl`（802.11s + 802.11k/v/r）+ `usteer` + `batman-adv`（`kmod-batman-adv` + `batctl-default`，支持有线/PLC/无线三链路混合回程防环与选优）
 - **基础运维工具**：SSH（Dropbear）、`openssh-sftp-server`、`curl`、`htop`、`iperf3`、`luci-app-ttyd`、`ca-certificates`
 - **异地组网**：内置内核态 **WireGuard**；工作流可选勾选 **ZeroTier**
-- **DNS 与代理**：默认包含 **SmartDNS** 与 **PassWall 轻量框架**（含 `shadowsocks-libev-client` 与 `chinadns-ng`），控制体积安全落在 32 MiB 以内
+- **DNS 与代理**：默认包含 **SmartDNS** 与 **PassWall 轻量框架**（含 `shadowsocks-libev-client` 与 `chinadns-ng`，已关闭 `geoview` 与大体积内核），控制体积安全落在 32 MiB 以内
 - **PLC 电力线**：已内置 `mac-release-X.nvm`、`QCA7550_D01.pib`、`open-plc-utils-{plchost,modpib,plctool}` 及 `/etc/init.d/d01-plc` 常驻加载服务（私有仓库自用，开机自动初始化 QCA7550）
 
 ## 关于 32 MiB 分区上限（重要）
@@ -28,22 +28,26 @@ D01 的 `rootfs0`（`ubi`）分区硬上限为 **32 MiB（32768 KiB）**，内�
 2. 进入仓库 **Actions** → 选择 **Build OpenWrt for Xiaomi MiWiFi Mesh D01** → 点击 **Run workflow**。
 3. 按需调整参数：
    - `openwrt_ref`：默认锁定 PR #27704 基线 commit `25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a`，保证补丁应用最稳定。
-   - `enable_extra`：是否包含 SmartDNS + PassWall 轻量框架（默认 `true`）。
+   - `enable_extra`：是否包含 SmartDNS + PassWall 轻量框架（默认 `true`；纯哑 AP 场景可设为 `false` 以进一步精简并提速）。
    - `include_passwall_xray`：是否内置 Xray 内核（默认 `false`，防超 32 MiB）。
    - `include_zerotier`：是否内置 ZeroTier（默认 `false`）。
    - `lan_ip`：默认 `192.168.31.1`。
-4. 等待编译完成，在 Workflow 运行页底部下载 `openwrt-miwifi-d01-<run_number>` Artifact。
+4. 工作流已开启 `CONFIG_CCACHE=y`，并分别缓存 `openwrt/dl`、`openwrt/.ccache` 以及 `openwrt/staging_dir/{host,hostpkg,toolchain-*}`（`dl/` 清理仅作用于顶层文件，避免误删 `go-mod-cache/`）；首次建完缓存后，后续编译会显著提速。
+5. 等待编译完成，在 Workflow 运行页底部下载 `openwrt-miwifi-d01-<run_number>` Artifact。
 
 ## 目录结构
 
 ```text
 .
-├── .github/workflows/build-d01.yml  # GitHub Actions 云编译工作流
+├── .github/workflows/build-d01.yml  # GitHub Actions 云编译工作流（含缓存与体积校验）
 ├── configs/
-│   ├── d01-base.config              # 基线硬件与功能配置
-│   └── d01-extra.config             # SmartDNS + PassWall 增强片段
-├── files/etc/uci-defaults/
-│   └── 99-d01-custom                # 首启初始化脚本
+│   ├── d01-base.config              # 基线硬件与功能配置（含 batman-adv / open-plc-utils）
+│   └── d01-extra.config             # SmartDNS + PassWall 轻量增强片段（已关闭 geoview）
+├── files/
+│   ├── etc/config/d01-plc           # QCA7550 PLC 服务配置（含 NMK 密钥）
+│   ├── etc/init.d/d01-plc           # QCA7550 procd 常驻加载脚本（plchost）
+│   ├── etc/uci-defaults/99-d01-custom # 首启初始化脚本（含默认启用 d01-plc）
+│   └── lib/firmware/plc/7500/       # 内置原厂闭源 PLC 固件（NVM / PIB）
 ├── scripts/
 │   ├── apply-pr.sh                  # 应用 openwrt/openwrt#27704
 │   └── feeds-custom.sh              # 注入第三方 feeds
@@ -52,6 +56,7 @@ D01 的 `rootfs0`（`ubi`）分区硬上限为 **32 MiB（32768 KiB）**，内�
     └── MESH_AP_SETUP.md             # 爱快主路由 + D01 哑 AP + 三链路混合 Mesh 配置指南
 ```
 
-## 刷机与备份
+## 刷机与组网指南
 
-请先仔细阅读 [docs/FLASHING_AND_BACKUP.md](docs/FLASHING_AND_BACKUP.md)。
+- 分区备份、刷机与回滚：请先仔细阅读 [docs/FLASHING_AND_BACKUP.md](docs/FLASHING_AND_BACKUP.md)。
+- 爱快软路由哑 AP + 有线/PLC/无线三链路混合 Mesh 配置：请阅读 [docs/MESH_AP_SETUP.md](docs/MESH_AP_SETUP.md)。
