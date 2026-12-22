@@ -6,7 +6,7 @@ on:
       openwrt_ref:
         description: "OpenWrt 分支或 commit SHA（默认锁定 PR #27704 基线以防冲突）"
         required: false
-        default: "25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a"
+        default: "e8dd3e1e151387c809c63eb49df1bfd3a309672b"
         type: string
       enable_extra:
         description: "启用增强配置（SmartDNS + PassWall 轻量框架）"
@@ -56,7 +56,7 @@ jobs:
 
       - name: Clone OpenWrt source
         run: |
-          OPENWRT_REF="${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}"
+          OPENWRT_REF="${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}"
           git clone https://github.com/openwrt/openwrt.git openwrt
           cd openwrt
           git checkout "${OPENWRT_REF}"
@@ -126,19 +126,19 @@ jobs:
         uses: actions/cache@v4
         with:
           path: openwrt/dl
-          key: openwrt-dl-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-${{ hashFiles('configs/*.config', 'scripts/*.sh') }}
+          key: openwrt-dl-${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}-${{ hashFiles('configs/*.config', 'scripts/*.sh') }}
           restore-keys: |
-            openwrt-dl-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-
+            openwrt-dl-${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}-
             openwrt-dl-
 
       - name: Cache OpenWrt ccache
         uses: actions/cache@v4
         with:
           path: openwrt/.ccache
-          key: openwrt-ccache-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-${{ hashFiles('configs/*.config', 'scripts/*.sh') }}-${{ github.run_id }}
+          key: openwrt-ccache-${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}-${{ hashFiles('configs/*.config', 'scripts/*.sh') }}-${{ github.run_id }}
           restore-keys: |
-            openwrt-ccache-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-${{ hashFiles('configs/*.config', 'scripts/*.sh') }}-
-            openwrt-ccache-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-
+            openwrt-ccache-${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}-${{ hashFiles('configs/*.config', 'scripts/*.sh') }}-
+            openwrt-ccache-${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}-
             openwrt-ccache-
 
       - name: Cache OpenWrt host and toolchain staging_dir
@@ -148,10 +148,10 @@ jobs:
             openwrt/staging_dir/host
             openwrt/staging_dir/hostpkg
             openwrt/staging_dir/toolchain-*
-          key: openwrt-staging-ccache-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}
+          key: openwrt-staging-ccache-${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}
           restore-keys: |
-            openwrt-staging-ccache-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}-
-            openwrt-staging-${{ inputs.openwrt_ref || '25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a' }}
+            openwrt-staging-ccache-${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}-
+            openwrt-staging-${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}
 
       - name: Download source tarballs
         working-directory: openwrt

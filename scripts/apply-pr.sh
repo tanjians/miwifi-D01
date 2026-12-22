@@ -6,8 +6,8 @@ set -euo pipefail
 
 OPENWRT_DIR="${1:-openwrt}"
 PR_NUMBER="${PR_NUMBER:-27704}"
-PR_BASE_SHA="${PR_BASE_SHA:-25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a}"
-PR_HEAD_SHA="${PR_HEAD_SHA:-9a8b65851d9128a553afb7552a3d375b2a4784e5}"
+PR_BASE_SHA="${PR_BASE_SHA:-e8dd3e1e151387c809c63eb49df1bfd3a309672b}"
+PR_HEAD_SHA="${PR_HEAD_SHA:-67938a551c9368dd652e5210a8d5c125ee180136}"
 PR_REPO_URL="${PR_REPO_URL:-https://github.com/stas2z/openwrt.git}"
 
 if [ ! -d "${OPENWRT_DIR}/.git" ]; then

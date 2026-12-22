@@ -28,7 +28,7 @@ D01 的 `rootfs0`（`ubi`）分区硬上限为 **32 MiB（32768 KiB）**，内�
 1. 将本仓库推送至你的 GitHub 仓库（公开或私有均可）。
 2. 进入仓库 **Actions** → 选择 **Build OpenWrt for Xiaomi MiWiFi Mesh D01** → 点击 **Run workflow**。
 3. 按需调整参数：
-   - `openwrt_ref`：默认锁定 PR #27704 基线 commit `25d6de1d29f696e9ec58eb3a0ae4bd0982e8e95a`，保证补丁应用最稳定。
+   - `openwrt_ref`：默认锁定 PR #27704 基线 commit `e8dd3e1e151387c809c63eb49df1bfd3a309672b`，保证补丁应用最稳定。
    - `enable_extra`：是否包含 SmartDNS + PassWall 轻量框架（默认 `true`；纯哑 AP 场景可设为 `false` 以进一步精简并提速）。
    - `include_passwall_xray`：是否内置 Xray 内核（默认 `false`，防超 32 MiB）。
    - `include_zerotier`：是否内置 ZeroTier（默认 `false`）。
