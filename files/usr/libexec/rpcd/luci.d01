@@ -310,12 +310,17 @@ do_get_wizard() {
 		done
 	fi
 
-	if [ "$(uci -q get network.mesh_wired.proto)" = "batadv_hardif" ]; then
-		wired_dev=$(uci -q get network.mesh_wired.device)
-		if [ -n "$wired_dev" ]; then
-			enable_wired=1
+	role=$(uci -q get d01-plc.settings.role)
+	if [ -z "$role" ]; then
+		role="satellite"
+		if [ "$(uci -q get network.mesh_wired.proto)" = "batadv_hardif" ] && [ -n "$(uci -q get network.mesh_wired.device)" ]; then
 			role="main"
 		fi
+	fi
+
+	if [ "$(uci -q get network.mesh_wired.proto)" = "batadv_hardif" ]; then
+		wired_dev=$(uci -q get network.mesh_wired.device)
+		[ -n "$wired_dev" ] && enable_wired=1
 	fi
 
 	if [ "$(uci -q get network.mesh_plc.proto)" = "batadv_hardif" ]; then
@@ -563,6 +568,11 @@ do_apply_wizard() {
 
 	# 1. Backup existing configs
 	backup_configs || { json_err "备份当前配置失败，已中止修改"; return 1; }
+
+	# Persist explicit node role so reopening wizard displays the exact saved role
+	uci set d01-plc.settings='d01-plc'
+	uci set d01-plc.settings.role="$role"
+	uci commit d01-plc
 
 	# 2. Configure bat0 (batman-adv)
 	uci delete network.bat0 2>/dev/null || true

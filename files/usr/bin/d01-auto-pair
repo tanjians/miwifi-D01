@@ -155,14 +155,15 @@ apply_joined_profile() {
 	uci delete network.lan.dns 2>/dev/null || true
 	uci commit network
 
-	# 4. PLC NMK
+	# 4. PLC NMK & explicit satellite role
+	uci set d01-plc.settings='d01-plc'
+	uci set d01-plc.settings.role='satellite'
 	if [ -n "$plc_nmk" ]; then
-		uci set d01-plc.settings='d01-plc'
 		uci set d01-plc.settings.enabled='1'
 		uci set d01-plc.settings.interface='plc0'
 		uci set d01-plc.settings.nmk="$plc_nmk"
-		uci commit d01-plc
 	fi
+	uci commit d01-plc
 
 	# 5. Wireless 802.11s backhaul + AP roaming
 	if [ -n "$ap_channel" ]; then
