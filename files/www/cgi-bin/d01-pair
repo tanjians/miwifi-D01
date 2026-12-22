@@ -1,0 +1,126 @@
+#!/bin/sh
+# Controlled uhttpd CGI endpoint for D01 single-side auto pairing.
+# Closed (HTTP 403) by default; only serves shared Mesh/PLC profile while
+# /var/run/d01-pair/state.json is active, unexpired, and has remaining slots.
+
+. /usr/share/libubox/jshn.sh
+
+STATE_FILE="/var/run/d01-pair/state.json"
+JOINED_LOG="/var/run/d01-pair/joined.log"
+
+send_status() {
+	local code="$1"
+	local body="$2"
+	printf 'Status: %s\r\n' "$code"
+	printf 'Content-Type: application/json\r\n'
+	printf 'Cache-Control: no-store\r\n'
+	printf '\r\n'
+	printf '%s\n' "$body"
+}
+
+get_query_param() {
+	local key="$1"
+	local qs="${QUERY_STRING:-}"
+	local pair k v
+	local old_ifs="$IFS"
+	IFS='&'
+	for pair in $qs; do
+		k="${pair%%=*}"
+		v="${pair#*=}"
+		if [ "$k" = "$key" ]; then
+			IFS="$old_ifs"
+			echo "$v"
+			return 0
+		fi
+	done
+	IFS="$old_ifs"
+	return 1
+}
+
+if [ ! -f "$STATE_FILE" ]; then
+	send_status "403 Forbidden" '{"ok":false,"error":"pairing window closed"}'
+	exit 0
+fi
+
+NOW=$(date +%s)
+STATE_JSON=$(cat "$STATE_FILE" 2>/dev/null)
+json_load "$STATE_JSON" 2>/dev/null || {
+	send_status "403 Forbidden" '{"ok":false,"error":"invalid pairing state"}'
+	exit 0
+}
+
+EXPIRES_AT=0
+REMAINING=0
+TOKEN=""
+json_get_var EXPIRES_AT expires_at
+json_get_var REMAINING remaining
+json_get_var TOKEN token
+
+if [ "${NOW:-0}" -ge "${EXPIRES_AT:-0}" ]; then
+	rm -f "$STATE_FILE"
+	send_status "403 Forbidden" '{"ok":false,"error":"pairing window expired"}'
+	exit 0
+fi
+
+if [ "${REMAINING:-0}" -le 0 ]; then
+	rm -f "$STATE_FILE"
+	send_status "403 Forbidden" '{"ok":false,"error":"pairing slots exhausted"}'
+	exit 0
+fi
+
+ACTION=$(get_query_param "action" || echo "discover")
+NODE_NAME=$(get_query_param "node" || echo "D01-unknown")
+NODE_MAC=$(get_query_param "mac" || echo "")
+# Sanitize node metadata for logging
+NODE_NAME=$(printf '%s' "$NODE_NAME" | tr -cd 'A-Za-z0-9._-')
+NODE_MAC=$(printf '%s' "$NODE_MAC" | tr -cd 'A-Fa-f0-9:')
+[ -z "$NODE_NAME" ] && NODE_NAME="D01-unknown"
+
+if [ "$ACTION" = "discover" ]; then
+	HOST_NAME=$(uci -q get system.@system[0].hostname || hostname)
+	json_init
+	json_add_boolean "ok" 1
+	json_add_string "role" "main"
+	json_add_string "hostname" "${HOST_NAME:-MiWiFi-D01}"
+	json_add_int "remaining" "$REMAINING"
+	json_add_int "expires_in" "$((EXPIRES_AT - NOW))"
+	send_status "200 OK" "$(json_dump)"
+	exit 0
+fi
+
+if [ "$ACTION" = "join" ]; then
+	# Optional token check when master enabled PIN protection
+	if [ -n "$TOKEN" ]; then
+		REQ_PIN=$(get_query_param "pin" || echo "")
+		if [ "$REQ_PIN" != "$TOKEN" ]; then
+			send_status "403 Forbidden" '{"ok":false,"error":"invalid pin"}'
+			exit 0
+		fi
+	fi
+
+	PROFILE=$(/usr/libexec/rpcd/luci.d01 call export_profile 2>/dev/null)
+	if [ -z "$PROFILE" ]; then
+		send_status "500 Internal Server Error" '{"ok":false,"error":"failed to export profile"}'
+		exit 0
+	fi
+
+	# Decrement remaining slots atomically enough for home use
+	NEW_REM=$((REMAINING - 1))
+	mkdir -p "$(dirname "$STATE_FILE")"
+	printf '%s | %s | %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$NODE_NAME" "${NODE_MAC:-${REMOTE_ADDR:-unknown}}" >> "$JOINED_LOG"
+
+	if [ "$NEW_REM" -le 0 ]; then
+		rm -f "$STATE_FILE"
+	else
+		json_init
+		json_add_int "expires_at" "$EXPIRES_AT"
+		json_add_int "remaining" "$NEW_REM"
+		json_add_string "token" "${TOKEN:-}"
+		json_dump > "${STATE_FILE}.tmp" && mv -f "${STATE_FILE}.tmp" "$STATE_FILE"
+	fi
+
+	send_status "200 OK" "$PROFILE"
+	exit 0
+fi
+
+send_status "400 Bad Request" '{"ok":false,"error":"unknown action"}'

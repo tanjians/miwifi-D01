@@ -32,4 +32,9 @@ if [ -x /etc/init.d/d01-plc ]; then
   /etc/init.d/d01-plc enable
 fi
 
+# 6. 默认启用未配对节点自动加入探测（已配对或已配置 bat0 时自动退出，零开销）
+if [ -x /etc/init.d/d01-auto-pair ]; then
+  /etc/init.d/d01-auto-pair enable
+fi
+
 exit 0

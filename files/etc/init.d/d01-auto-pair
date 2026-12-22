@@ -1,0 +1,18 @@
+#!/bin/sh /etc/rc.common
+# Background auto-pairing daemon for unconfigured Xiaomi MiWiFi Mesh D01 nodes.
+# Exits immediately once the device is paired or bat0 is already configured.
+
+START=98
+STOP=10
+USE_PROCD=1
+
+start_service() {
+	[ -f /etc/d01-paired ] && return 0
+	[ "$(uci -q get network.bat0.proto)" = "batadv" ] && return 0
+
+	procd_open_instance
+	procd_set_param command /usr/bin/d01-auto-pair
+	procd_set_param respawn 3600 10 0
+	procd_set_param stderr 1
+	procd_close_instance
+}

@@ -1,0 +1,263 @@
+#!/bin/sh
+# Satellite-side auto-pairing client for Xiaomi MiWiFi Mesh D01.
+# Runs only while the device has not yet been paired (/etc/d01-paired absent
+# and bat0 not configured). Polls candidate master IPs for an open pairing
+# window; once joined, configures Dumb AP + bat0 (PLC + 802.11s) with DHCP
+# client management IP from the upstream router (e.g. iKuai).
+
+. /usr/share/libubox/jshn.sh
+. /lib/functions.sh 2>/dev/null || true
+
+PAIRED_FLAG="/etc/d01-paired"
+BACKUP_DIR="/etc/d01-backup/last"
+POLL_INTERVAL="${D01_PAIR_INTERVAL:-5}"
+ONCE="${D01_PAIR_ONCE:-0}"
+
+log_msg() {
+	logger -t d01-auto-pair "$1" 2>/dev/null || echo "[d01-auto-pair] $1"
+}
+
+get_node_mac() {
+	local mac=""
+	if command -v mtd_get_mac_binary >/dev/null 2>&1; then
+		mac=$(mtd_get_mac_binary "0:ART" 0x12 2>/dev/null)
+	elif [ -r /lib/functions/system.sh ]; then
+		. /lib/functions/system.sh
+		mac=$(mtd_get_mac_binary "0:ART" 0x12 2>/dev/null)
+	fi
+	if [ -z "$mac" ] && [ -r /sys/class/net/br-lan/address ]; then
+		mac=$(cat /sys/class/net/br-lan/address 2>/dev/null)
+	fi
+	echo "${mac:-00:00:00:00:00:00}"
+}
+
+get_node_suffix() {
+	local mac="$1"
+	echo "$mac" | tr -d ':' | tr 'a-f' 'A-F' | tail -c 5
+}
+
+is_already_configured() {
+	[ -f "$PAIRED_FLAG" ] && return 0
+	[ "$(uci -q get network.bat0.proto)" = "batadv" ] && return 0
+	return 1
+}
+
+get_candidate_hosts() {
+	if [ -n "${D01_PAIR_TARGETS:-}" ]; then
+		echo "$D01_PAIR_TARGETS"
+		return 0
+	fi
+	local gw
+	gw=$(ip route show default 2>/dev/null | awk '/default/ {print $3; exit}')
+	[ -n "$gw" ] && echo "$gw"
+	echo "192.168.1.2 192.168.31.1 192.168.1.1"
+}
+
+apply_joined_profile() {
+	local profile_json="$1"
+	local node_name="$2"
+	local base_url="$3"
+
+	json_load "$profile_json" || {
+		log_msg "failed to parse profile JSON"
+		return 1
+	}
+
+	local gateway dns netmask plc_nmk plc_throughput mesh_radio mesh_id mesh_key
+	local ap_ssid ap_key ap_encryption ap_channel enable_roaming mobility_domain
+	json_get_var gateway gateway
+	json_get_var dns dns
+	json_get_var netmask netmask
+	json_get_var plc_nmk plc_nmk
+	json_get_var plc_throughput plc_throughput
+	json_get_var mesh_radio mesh_radio
+	json_get_var mesh_id mesh_id
+	json_get_var mesh_key mesh_key
+	json_get_var ap_ssid ap_ssid
+	json_get_var ap_key ap_key
+	json_get_var ap_encryption ap_encryption
+	json_get_var ap_channel ap_channel
+	json_get_var enable_roaming enable_roaming
+	json_get_var mobility_domain mobility_domain
+
+	[ -z "$plc_throughput" ] && plc_throughput="200mbit"
+	[ -z "$mesh_radio" ] && mesh_radio="radio1"
+	[ -z "$ap_encryption" ] && ap_encryption="psk2"
+	[ -z "$mesh_id" ] && { log_msg "profile missing mesh_id"; return 1; }
+
+	# 1. Backup current configs
+	mkdir -p -m 700 "$BACKUP_DIR" || return 1
+	for f in network wireless dhcp d01-plc system; do
+		[ -f "/etc/config/$f" ] && cp -f "/etc/config/$f" "$BACKUP_DIR/$f"
+	done
+	date '+%Y-%m-%d %H:%M:%S' > "$BACKUP_DIR/timestamp"
+
+	# 2. Configure hostname so upstream router (e.g. iKuai) identifies each node uniquely
+	uci set "system.@system[0].hostname=${node_name}"
+	uci commit system
+
+	# 3. Configure bat0 (batman-adv) in satellite mode (no mesh_wired by default)
+	uci delete network.bat0 2>/dev/null || true
+	uci set network.bat0='interface'
+	uci set network.bat0.proto='batadv'
+	uci set network.bat0.routing_algo='BATMAN_V'
+	uci set network.bat0.aggregated_ogms='1'
+	uci set network.bat0.ap_isolation='0'
+	uci set network.bat0.bonding='0'
+	uci set network.bat0.bridge_loop_avoidance='1'
+	uci set network.bat0.distributed_arp_table='1'
+	uci set network.bat0.fragmentation='1'
+	uci set network.bat0.gw_mode='off'
+	uci set network.bat0.hop_penalty='30'
+	uci set network.bat0.orig_interval='1000'
+	uci set network.bat0.multicast_mode='1'
+	uci set network.bat0.multicast_fanout='16'
+
+	uci delete network.mesh_wired 2>/dev/null || true
+
+	uci delete network.mesh_plc 2>/dev/null || true
+	uci set network.mesh_plc='interface'
+	uci set network.mesh_plc.proto='batadv_hardif'
+	uci set network.mesh_plc.master='bat0'
+	uci set network.mesh_plc.device='plc0'
+	uci set network.mesh_plc.throughput_override="$plc_throughput"
+	uci set network.mesh_plc.mtu='1560'
+
+	uci delete network.mesh_wifi 2>/dev/null || true
+	uci set network.mesh_wifi='interface'
+	uci set network.mesh_wifi.proto='batadv_hardif'
+	uci set network.mesh_wifi.master='bat0'
+	uci set network.mesh_wifi.mtu='1560'
+
+	# Ensure bat0 is in br-lan
+	local br_sec=""
+	for s in $(uci -q show network | sed -n "s/^\(network\.[^=]*\)\.name='br-lan'$/\1/p"); do
+		br_sec="$s"
+		break
+	done
+	if [ -n "$br_sec" ]; then
+		if ! uci -q get "${br_sec}.ports" | tr ' ' '\n' | grep -qx 'bat0'; then
+			uci add_list "${br_sec}.ports=bat0"
+		fi
+	fi
+
+	# Satellite management IP: DHCP client from upstream router (zero IP conflict)
+	uci set network.lan.device='br-lan'
+	uci set network.lan.proto='dhcp'
+	uci delete network.lan.ipaddr 2>/dev/null || true
+	uci delete network.lan.netmask 2>/dev/null || true
+	uci delete network.lan.gateway 2>/dev/null || true
+	uci delete network.lan.dns 2>/dev/null || true
+	uci commit network
+
+	# 4. PLC NMK
+	if [ -n "$plc_nmk" ]; then
+		uci set d01-plc.settings='d01-plc'
+		uci set d01-plc.settings.enabled='1'
+		uci set d01-plc.settings.interface='plc0'
+		uci set d01-plc.settings.nmk="$plc_nmk"
+		uci commit d01-plc
+	fi
+
+	# 5. Wireless 802.11s backhaul + AP roaming
+	if [ -n "$ap_channel" ]; then
+		uci set "wireless.${mesh_radio}.channel=$ap_channel"
+		uci set "wireless.${mesh_radio}.disabled=0"
+	fi
+
+	if [ -n "$ap_ssid" ]; then
+		uci delete wireless.ap_5g 2>/dev/null || true
+		uci set wireless.ap_5g='wifi-iface'
+		uci set wireless.ap_5g.device="$mesh_radio"
+		uci set wireless.ap_5g.network='lan'
+		uci set wireless.ap_5g.mode='ap'
+		uci set wireless.ap_5g.ssid="$ap_ssid"
+		uci set wireless.ap_5g.encryption="$ap_encryption"
+		[ "$ap_encryption" != "none" ] && [ -n "$ap_key" ] && uci set wireless.ap_5g.key="$ap_key"
+		if [ "$enable_roaming" = "1" ] || [ "$enable_roaming" = "true" ]; then
+			uci set wireless.ap_5g.ieee80211r='1'
+			uci set wireless.ap_5g.ieee80211k='1'
+			uci set wireless.ap_5g.ieee80211v='1'
+			uci set wireless.ap_5g.mobility_domain="${mobility_domain:-a1b2}"
+			uci set wireless.ap_5g.ft_over_ds='0'
+			uci set wireless.ap_5g.ft_psk_generate_local='1'
+		fi
+	fi
+
+	uci delete wireless.mesh_5g 2>/dev/null || true
+	uci set wireless.mesh_5g='wifi-iface'
+	uci set wireless.mesh_5g.device="$mesh_radio"
+	uci set wireless.mesh_5g.network='mesh_wifi'
+	uci set wireless.mesh_5g.mode='mesh'
+	uci set wireless.mesh_5g.mesh_id="$mesh_id"
+	uci set wireless.mesh_5g.mesh_fwding='0'
+	uci set wireless.mesh_5g.mesh_ttl='1'
+	uci set wireless.mesh_5g.mcast_rate='24000'
+	uci set wireless.mesh_5g.encryption='sae'
+	[ -n "$mesh_key" ] && uci set wireless.mesh_5g.key="$mesh_key"
+	uci commit wireless
+
+	# 6. Disable local DHCP server
+	uci set dhcp.lan.ignore='1'
+	uci set dhcp.lan.ra=''
+	uci set dhcp.lan.dhcpv6=''
+	uci commit dhcp
+
+	# 7. Stop redundant services on Dumb AP
+	for svc in smartdns passwall; do
+		if [ -x "/etc/init.d/$svc" ]; then
+			"/etc/init.d/$svc" stop >/dev/null 2>&1 || true
+			"/etc/init.d/$svc" disable >/dev/null 2>&1 || true
+		fi
+	done
+
+	# Mark paired so we never poll again unless explicitly reset
+	printf '%s paired_from=%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$base_url" > "$PAIRED_FLAG"
+	log_msg "successfully paired as ${node_name} from ${base_url}"
+
+	if [ "${D01_PAIR_SKIP_RELOAD:-0}" != "1" ]; then
+		(
+			sleep 2
+			[ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq restart >/dev/null 2>&1
+			/etc/init.d/network restart >/dev/null 2>&1
+			[ -x /etc/init.d/d01-plc ] && /etc/init.d/d01-plc restart >/dev/null 2>&1
+			[ -x /etc/init.d/usteer ] && /etc/init.d/usteer restart >/dev/null 2>&1
+		) >/dev/null 2>&1 &
+	fi
+	return 0
+}
+
+try_pair_once() {
+	local mac suffix node_name host url resp
+	mac=$(get_node_mac)
+	suffix=$(get_node_suffix "$mac")
+	node_name="D01-${suffix}"
+
+	for host in $(get_candidate_hosts); do
+		# Support full URL (for tests) or plain IP/host
+		case "$host" in
+			http://*|https://*) url="${host%/}/cgi-bin/d01-pair" ;;
+			*) url="http://${host}/cgi-bin/d01-pair" ;;
+		esac
+
+		resp=$(curl -fsS --connect-timeout 2 --max-time 4 "${url}?action=join&node=${node_name}&mac=${mac}" 2>/dev/null) || continue
+		if echo "$resp" | grep -q '"mesh_id"'; then
+			if apply_joined_profile "$resp" "$node_name" "$url"; then
+				return 0
+			fi
+		fi
+	done
+	return 1
+}
+
+if is_already_configured; then
+	exit 0
+fi
+
+while :; do
+	if try_pair_once; then
+		exit 0
+	fi
+	[ "$ONCE" = "1" ] && exit 1
+	sleep "$POLL_INTERVAL"
+done

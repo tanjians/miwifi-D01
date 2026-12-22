@@ -102,8 +102,9 @@ function renderStatus(container, data) {
 	]);
 
 	var btnRow = E('div', { 'style': 'margin-bottom:16px;display:flex;gap:8px;flex-wrap:wrap;' }, [
-		E('a', { 'class': 'cbi-button cbi-button-apply', 'href': L.url('admin/d01/wizard') }, '打开 Mesh 哑 AP 向导'),
-		E('a', { 'class': 'cbi-button cbi-button-action', 'href': L.url('admin/d01/plc') }, '管理 PLC 电力线')
+		E('a', { 'class': 'cbi-button cbi-button-apply', 'href': L.url('admin/d01/pair') }, '一键自动配对'),
+		E('a', { 'class': 'cbi-button cbi-button-action', 'href': L.url('admin/d01/wizard') }, 'Mesh 哑 AP 向导'),
+		E('a', { 'class': 'cbi-button cbi-button-neutral', 'href': L.url('admin/d01/plc') }, '管理 PLC 电力线')
 	]);
 
 	var blocks = [

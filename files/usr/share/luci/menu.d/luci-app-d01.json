@@ -17,6 +17,14 @@
 			"path": "d01/overview"
 		}
 	},
+	"admin/d01/pair": {
+		"title": "自动配对",
+		"order": 15,
+		"action": {
+			"type": "view",
+			"path": "d01/pair"
+		}
+	},
 	"admin/d01/wizard": {
 		"title": "Mesh 哑 AP 向导",
 		"order": 20,

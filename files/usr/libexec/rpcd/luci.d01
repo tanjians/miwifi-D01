@@ -6,6 +6,9 @@
 . /lib/functions.sh 2>/dev/null || true
 
 BACKUP_DIR="/etc/d01-backup/last"
+PAIR_DIR="/var/run/d01-pair"
+PAIR_STATE="${PAIR_DIR}/state.json"
+PAIR_LOG="${PAIR_DIR}/joined.log"
 
 json_err() {
 	json_init
@@ -92,6 +95,14 @@ list_methods() {
 	json_add_object "restart_plc"
 	json_close_object
 	json_add_object "rollback_wizard"
+	json_close_object
+	json_add_object "pair_status"
+	json_close_object
+	json_add_object "pair_start"
+		json_add_int "duration" 120
+		json_add_int "max_nodes" 1
+	json_close_object
+	json_add_object "pair_stop"
 	json_close_object
 	json_add_object "apply_wizard"
 		json_add_string "role" "string"
@@ -732,6 +743,74 @@ do_rollback_wizard() {
 	json_dump
 }
 
+do_pair_status() {
+	local active=0 expires_in=0 remaining=0 joined_log=""
+	if [ -f "$PAIR_STATE" ]; then
+		local now expires_at
+		now=$(date +%s)
+		json_load "$(cat "$PAIR_STATE" 2>/dev/null)" 2>/dev/null || true
+		json_get_var expires_at expires_at
+		json_get_var remaining remaining
+		if [ -n "$expires_at" ] && [ "$expires_at" -gt "$now" ] && [ "${remaining:-0}" -gt 0 ]; then
+			active=1
+			expires_in=$((expires_at - now))
+		else
+			rm -f "$PAIR_STATE"
+		fi
+	fi
+	[ -f "$PAIR_LOG" ] && joined_log=$(tail -n 20 "$PAIR_LOG" 2>/dev/null)
+
+	json_init
+	json_add_boolean "active" "$active"
+	json_add_int "expires_in" "${expires_in:-0}"
+	json_add_int "remaining" "${remaining:-0}"
+	json_add_string "joined_log" "${joined_log:-}"
+	json_dump
+}
+
+do_pair_start() {
+	local input duration=120 max_nodes=1 now expires_at
+	input=$(cat)
+	if [ -n "$input" ]; then
+		json_load "$input" 2>/dev/null || true
+		json_get_var duration duration
+		json_get_var max_nodes max_nodes
+	fi
+	[ -z "$duration" ] && duration=120
+	[ -z "$max_nodes" ] && max_nodes=1
+	case "$duration" in ''|*[!0-9]*) duration=120 ;; esac
+	case "$max_nodes" in ''|*[!0-9]*) max_nodes=1 ;; esac
+	[ "$duration" -lt 30 ] && duration=30
+	[ "$duration" -gt 600 ] && duration=600
+	[ "$max_nodes" -lt 1 ] && max_nodes=1
+	[ "$max_nodes" -gt 10 ] && max_nodes=10
+
+	mkdir -p -m 700 "$PAIR_DIR" || { json_err "创建配对目录失败"; return 1; }
+	now=$(date +%s)
+	expires_at=$((now + duration))
+
+	json_init
+	json_add_int "expires_at" "$expires_at"
+	json_add_int "remaining" "$max_nodes"
+	json_add_string "token" ""
+	json_dump > "${PAIR_STATE}.tmp" && mv -f "${PAIR_STATE}.tmp" "$PAIR_STATE"
+
+	json_init
+	json_add_boolean "ok" 1
+	json_add_int "expires_in" "$duration"
+	json_add_int "remaining" "$max_nodes"
+	json_add_string "message" "配对窗口已开启（${duration} 秒，最多接入 ${max_nodes} 台副节点）"
+	json_dump
+}
+
+do_pair_stop() {
+	rm -f "$PAIR_STATE"
+	json_init
+	json_add_boolean "ok" 1
+	json_add_string "message" "配对窗口已关闭"
+	json_dump
+}
+
 case "$1" in
 	list)
 		list_methods
@@ -748,6 +827,9 @@ case "$1" in
 			restart_plc)     do_restart_plc ;;
 			apply_wizard)    do_apply_wizard ;;
 			rollback_wizard) do_rollback_wizard ;;
+			pair_status)     do_pair_status ;;
+			pair_start)      do_pair_start ;;
+			pair_stop)       do_pair_stop ;;
 			*)
 				json_err "unknown method: $2"
 				exit 1

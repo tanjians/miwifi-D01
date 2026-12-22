@@ -10,7 +10,8 @@
 					"get_wizard",
 					"export_profile",
 					"backup_info",
-					"gen_nmk"
+					"gen_nmk",
+					"pair_status"
 				]
 			},
 			"uci": [ "d01-plc", "network", "wireless", "dhcp", "system", "usteer" ]
@@ -20,7 +21,9 @@
 				"luci.d01": [
 					"apply_wizard",
 					"rollback_wizard",
-					"restart_plc"
+					"restart_plc",
+					"pair_start",
+					"pair_stop"
 				]
 			},
 			"uci": [ "d01-plc", "network", "wireless", "dhcp", "system" ]
