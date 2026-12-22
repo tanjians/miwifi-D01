@@ -66,7 +66,10 @@ return view.extend({
 		var bakInfo = results[2] || {};
 		var ports = ifInfo.ports || ['lan1', 'lan2', 'wan', 'plc0'];
 		var radios = ifInfo.radios || [{ name: 'radio1', band: '5g', channel: '36' }];
-		var selectedLanPorts = (cfg.lan_ports || 'lan1').split(/\s+/).filter(Boolean);
+		var selectedLanPorts = (cfg.lan_ports || 'lan1 lan2 wan').split(/\s+/).filter(Boolean);
+		if (!cfg.enable_wired && selectedLanPorts.indexOf('wan') === -1 && ports.indexOf('wan') !== -1 && cfg.disable_dhcp !== true) {
+			selectedLanPorts.push('wan');
+		}
 
 		// 默认将无有线回程的副节点作为常规选项
 		var defaultRole = cfg.role || 'satellite';
@@ -401,7 +404,7 @@ return view.extend({
 
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, '2. 回程链路与防环配置'),
-				makeField('业务 LAN 口（br-lan）', lanPortContainer, '主节点勾选插爱快的口；副节点可勾选所有普通 LAN 口接终端。bat0 会自动加入网桥。'),
+				makeField('业务 LAN 口（br-lan）', lanPortContainer, '哑 AP 模式下无有线回程时建议全选（lan1/lan2/wan 盲插任意口均可通爱快；勾选 wan 会自动释放默认 WAN 接口防冲突）。bat0 会自动加入网桥。'),
 				makeField('启用有线回程 (可选)', enableWiredEl, '副节点无有线直连时请保持关闭。'),
 				wiredWrap,
 				makeField('启用 PLC 电力线回程', enablePlcEl, '绑定 QCA7550 电力线接口至 bat0。'),

@@ -129,13 +129,18 @@ apply_joined_profile() {
 	uci set network.mesh_wifi.master='bat0'
 	uci set network.mesh_wifi.mtu='1560'
 
-	# Ensure bat0 is in br-lan
+	# Ensure wan and bat0 are in br-lan so all 3 physical ports work for client devices
 	local br_sec=""
 	for s in $(uci -q show network | sed -n "s/^\(network\.[^=]*\)\.name='br-lan'$/\1/p"); do
 		br_sec="$s"
 		break
 	done
 	if [ -n "$br_sec" ]; then
+		if ! uci -q get "${br_sec}.ports" | tr ' ' '\n' | grep -qx 'wan'; then
+			uci add_list "${br_sec}.ports=wan"
+			uci delete network.wan 2>/dev/null || true
+			uci delete network.wan6 2>/dev/null || true
+		fi
 		if ! uci -q get "${br_sec}.ports" | tr ' ' '\n' | grep -qx 'bat0'; then
 			uci add_list "${br_sec}.ports=bat0"
 		fi
