@@ -33,8 +33,9 @@ D01 的 `rootfs0`（`ubi`）分区硬上限为 **32 MiB（32768 KiB）**，内�
    - `include_passwall_xray`：是否内置 Xray 内核（默认 `false`，防超 32 MiB）。
    - `include_zerotier`：是否内置 ZeroTier（默认 `false`）。
    - `lan_ip`：默认 `192.168.31.1`。
-4. 工作流已开启 `CONFIG_CCACHE=y`，并分别缓存 `openwrt/dl`、`openwrt/.ccache` 以及 `openwrt/staging_dir/{host,hostpkg,toolchain-*}`（`dl/` 清理仅作用于顶层文件，避免误删 `go-mod-cache/`）；首次建完缓存后，后续编译会显著提速。
-5. 等待编译完成，在 Workflow 运行页底部下载 `openwrt-miwifi-d01-<run_number>` Artifact。
+4. 工作流已开启 `CONFIG_CCACHE=y`、`CONFIG_IB=y`（产出定制 ImageBuilder），并分别缓存 `openwrt/dl`、`openwrt/.ccache` 以及 `openwrt/{staging_dir,build_dir}` 下的 `host`/`toolchain-*`（`dl/` 清理仅作用于顶层文件，避免误删 `go-mod-cache/`）；首次建完缓存后，后续全量编译会显著提速。
+5. 等待编译完成，在 Workflow 运行页底部下载 `openwrt-miwifi-d01-<run_number>` Artifact（同时产出 `openwrt-d01-imagebuilder` Artifact）。
+6. **日常快打包（2–4 分钟）**：后续若仅修改 `files/`（Web 界面、自动配对脚本、PLC 配置、默认 IP）而未改动 PR/内核/包集合，直接运行 **Fast Repack D01 Firmware (ImageBuilder)** 工作流（`.github/workflows/repack-d01.yml`），会自动拉取最新一次全量编译的定制 ImageBuilder 重新打包并做 4 MiB / 32 MiB 校验。
 
 ## 目录结构
 

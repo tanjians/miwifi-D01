@@ -1,0 +1,130 @@
+name: Fast Repack D01 Firmware (ImageBuilder)
+
+on:
+  workflow_dispatch:
+    inputs:
+      lan_ip:
+        description: "默认 LAN 管理 IP"
+        required: false
+        default: "192.168.31.1"
+        type: string
+      imagebuilder_run_id:
+        description: "指定全量编译 run_id（留空则自动拉取最新成功的 openwrt-d01-imagebuilder）"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  repack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install repack dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install \
+            build-essential libncurses-dev zlib1g-dev gawk git gettext libssl-dev \
+            xsltproc rsync wget unzip python3 file jq nodejs zstd xz-utils
+
+      - name: Validate custom Web UI and scripts
+        run: |
+          jq empty files/usr/share/luci/menu.d/luci-app-d01.json files/usr/share/rpcd/acl.d/luci-app-d01.json
+          sh -n files/usr/libexec/rpcd/luci.d01 files/usr/bin/d01-auto-pair files/www/cgi-bin/d01-pair files/etc/init.d/d01-plc files/etc/init.d/d01-auto-pair files/etc/uci-defaults/99-d01-custom
+          python3 tests/test_luci_d01.py
+
+      - name: Download custom ImageBuilder artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID_INPUT: ${{ inputs.imagebuilder_run_id }}
+        run: |
+          mkdir -p ib-assets
+          if [ -n "${RUN_ID_INPUT}" ]; then
+            RUN_ID="${RUN_ID_INPUT}"
+          else
+            RUN_ID=$(gh run list --workflow=build-d01.yml --status=success --limit 20 --json databaseId -q '.[0].databaseId')
+            if [ -z "${RUN_ID}" ]; then
+              echo "::error::未找到成功的全量编译 run，请先运行 Build OpenWrt for Xiaomi MiWiFi Mesh D01。"
+              exit 1
+            fi
+          fi
+          echo "使用全量编译 run_id=${RUN_ID} 的定制 ImageBuilder..."
+          gh run download "${RUN_ID}" -n openwrt-d01-imagebuilder -D ib-assets
+          ls -lh ib-assets/
+
+      - name: Extract ImageBuilder and stage custom files
+        run: |
+          IB_ARCHIVE=$(ls ib-assets/openwrt-imagebuilder-* | head -n 1)
+          mkdir -p ib
+          case "${IB_ARCHIVE}" in
+            *.tar.zst) tar --zstd -xf "${IB_ARCHIVE}" -C ib --strip-components=1 ;;
+            *.tar.xz)  tar -xJf "${IB_ARCHIVE}" -C ib --strip-components=1 ;;
+            *)         tar -xf "${IB_ARCHIVE}" -C ib --strip-components=1 ;;
+          esac
+
+          mkdir -p custom-files
+          cp -r files/* custom-files/
+          chmod +x custom-files/etc/uci-defaults/99-d01-custom \
+                   custom-files/etc/init.d/d01-plc \
+                   custom-files/etc/init.d/d01-auto-pair \
+                   custom-files/usr/libexec/rpcd/luci.d01 \
+                   custom-files/usr/bin/d01-auto-pair \
+                   custom-files/www/cgi-bin/d01-pair
+
+          LAN_IP="${{ inputs.lan_ip || '192.168.31.1' }}"
+          sed -i "s|192.168.31.1|${LAN_IP}|g" custom-files/etc/uci-defaults/99-d01-custom
+
+      - name: Repack firmware image
+        run: |
+          PKGS=""
+          if [ -f ib-assets/selected-packages.txt ]; then
+            # 过滤掉纯内核模块汇总/虚包以外的列表，交由 ImageBuilder 自动解析依赖
+            PKGS=$(tr '\n' ' ' < ib-assets/selected-packages.txt)
+          fi
+          echo "开始 ImageBuilder 快速打包..."
+          make -C ib image \
+            PROFILE="xiaomi_miwifi-mesh-d01" \
+            PACKAGES="${PKGS}" \
+            FILES="${PWD}/custom-files"
+
+      - name: Verify image sizes and generate checksums
+        run: |
+          OUT_DIR="ib/bin/targets/ipq40xx/generic"
+          mkdir -p release-assets
+          cp -v "${OUT_DIR}"/*miwifi-mesh-d01* release-assets/
+          cd release-assets
+          sha256sum * > sha256sums.txt
+          ls -lh
+
+          KERNEL_MAX=$((4 * 1024 * 1024))
+          UBI_MAX=$((32 * 1024 * 1024))
+
+          for f in *zImage.itb; do
+            [ -f "$f" ] || continue
+            case "$f" in *initramfs*) continue ;; esac
+            SZ=$(stat -c%s "$f")
+            echo "Kernel 镜像 $f: ${SZ} bytes (上限 ${KERNEL_MAX})"
+            [ "${SZ}" -le "${KERNEL_MAX}" ] || { echo "::error::Kernel 镜像超出 4 MiB 上限!"; exit 1; }
+          done
+
+          for f in *squashfs-factory.ubi; do
+            [ -f "$f" ] || continue
+            SZ=$(stat -c%s "$f")
+            echo "UBI rootfs 镜像 $f: ${SZ} bytes (上限 ${UBI_MAX})"
+            [ "${SZ}" -le "${UBI_MAX}" ] || { echo "::error::UBI rootfs 镜像超出 32 MiB 上限!"; exit 1; }
+          done
+
+      - name: Upload repacked firmware artifacts
+        if: ${{ !cancelled() && hashFiles('release-assets/*') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: openwrt-miwifi-d01-repack-${{ github.run_number }}
+          path: release-assets/*
+          retention-days: 30

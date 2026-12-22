@@ -110,13 +110,19 @@ jobs:
           # 开启 ccache 加速后续编译（CONFIG_CCACHE 依赖 CONFIG_DEVEL=y，缓存存于 openwrt/.ccache）
           echo "CONFIG_DEVEL=y" >> openwrt/.config
           echo "CONFIG_CCACHE=y" >> openwrt/.config
+          # 顺带产出定制 ImageBuilder，供 repack-d01.yml 快打包工作流在 2-4 分钟内重打固件
+          echo "CONFIG_IB=y" >> openwrt/.config
 
           cd openwrt
           make defconfig
           echo "=== 关键包最终状态 ==="
-          grep -E 'CONFIG_(DEVEL|CCACHE)=' .config || true
+          grep -E 'CONFIG_(DEVEL|CCACHE|IB)=' .config || true
           grep -qx 'CONFIG_CCACHE=y' .config || {
             echo "::error::CONFIG_CCACHE=y 未生效，请检查依赖项!"
+            exit 1
+          }
+          grep -qx 'CONFIG_IB=y' .config || {
+            echo "::error::CONFIG_IB=y 未生效，请检查依赖项!"
             exit 1
           }
           grep -E 'CONFIG_PACKAGE_(geoview|luci-app-passwall_INCLUDE_Geoview|kmod-batman-adv|batctl-default|open-plc-utils)=' .config || true
@@ -141,17 +147,19 @@ jobs:
             openwrt-ccache-${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}-
             openwrt-ccache-
 
-      - name: Cache OpenWrt host and toolchain staging_dir
+      - name: Cache OpenWrt tools and toolchain
         uses: actions/cache@v4
         with:
           path: |
             openwrt/staging_dir/host
             openwrt/staging_dir/hostpkg
             openwrt/staging_dir/toolchain-*
-          key: openwrt-staging-ccache-${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}
+            openwrt/build_dir/host
+            openwrt/build_dir/toolchain-*
+          key: openwrt-toolchain-v2-${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}
           restore-keys: |
-            openwrt-staging-ccache-${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}-
-            openwrt-staging-${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}
+            openwrt-toolchain-v2-${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}-
+            openwrt-staging-ccache-${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}
 
       - name: Download source tarballs
         working-directory: openwrt
@@ -213,10 +221,34 @@ jobs:
             fi
           done
 
+      - name: Prepare custom ImageBuilder artifact
+        if: success()
+        run: |
+          OUT_DIR="openwrt/bin/targets/ipq40xx/generic"
+          mkdir -p ib-assets
+          cp -v "${OUT_DIR}"/openwrt-imagebuilder-* ib-assets/ || {
+            echo "::warning::未找到 openwrt-imagebuilder-* 产物"
+            exit 0
+          }
+          # 导出本轮已选中的包清单（过滤 _INCLUDE_ 子选项），供 repack-d01.yml 保持包集合一致
+          sed -n 's/^CONFIG_PACKAGE_\([^=]*\)=y$/\1/p' openwrt/.config \
+            | grep -v '_INCLUDE_' \
+            | sort -u > ib-assets/selected-packages.txt
+          echo "已导出 $(wc -l < ib-assets/selected-packages.txt) 个包名"
+          ls -lh ib-assets/
+
       - name: Upload firmware artifacts
         if: ${{ !cancelled() && hashFiles('release-assets/*') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: openwrt-miwifi-d01-${{ github.run_number }}
           path: release-assets/*
+          retention-days: 30
+
+      - name: Upload custom ImageBuilder artifact
+        if: ${{ success() && hashFiles('ib-assets/openwrt-imagebuilder-*') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: openwrt-d01-imagebuilder
+          path: ib-assets/*
           retention-days: 30
