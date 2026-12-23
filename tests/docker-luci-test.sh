@@ -139,6 +139,16 @@ echo "$OK_JSON" | jsonfilter -e '@.ok' | grep -qx 'true'
 [ "$(uci -q get d01-plc.settings.nmk)" = "${NMK}" ]
 echo "[PASS] satellite wizard applied cleanly (no mesh_wired, throughput_override=200mbit, mesh_fwding=0, dhcp ignored)"
 
+# 4b. 验证副节点 DHCP 模式 apply_wizard 与 get_wizard（不覆盖为假静态 IP）
+DHCP_JSON=$(printf '%s' "{\"role\":\"satellite\",\"lan_proto\":\"dhcp\",\"ipaddr\":\"\",\"netmask\":\"255.255.255.0\",\"gateway\":\"\",\"dns\":\"\",\"disable_dhcp\":true,\"disable_extra_services\":true,\"lan_ports\":\"lan1 lan2\",\"enable_wired\":false,\"wired_dev\":\"\",\"enable_plc\":true,\"plc_dev\":\"plc0\",\"plc_throughput\":\"200mbit\",\"plc_nmk\":\"${NMK}\",\"enable_wifi_mesh\":true,\"mesh_radio\":\"radio1\",\"mesh_id\":\"d01-mesh-backhaul\",\"mesh_key\":\"MeshPass123\",\"enable_mtu_1560\":true,\"enable_ap\":true,\"enable_ap_2g\":true,\"ap_ssid\":\"MyHome\",\"ap_key\":\"WifiPass123\",\"ap_encryption\":\"psk2\",\"ap_channel\":\"36\",\"enable_roaming\":true,\"mobility_domain\":\"a1b2\"}" | /usr/libexec/rpcd/luci.d01 call apply_wizard)
+echo "$DHCP_JSON" | jsonfilter -e '@.ok' | grep -qx 'true'
+[ "$(uci -q get network.lan.proto)" = "dhcp" ]
+[ -z "$(uci -q get network.lan.ipaddr)" ]
+GW_JSON=$(/usr/libexec/rpcd/luci.d01 call get_wizard)
+echo "$GW_JSON" | jsonfilter -e '@.lan_proto' | grep -qx 'dhcp'
+! echo "$GW_JSON" | jsonfilter -e '@.ipaddr' | grep -qx '192.168.1.3'
+echo "[PASS] satellite wizard lan_proto=dhcp preserved DHCP and omitted fake static IP"
+
 # 5. 验证应用后 status 自动识别为 dumb_ap_mesh 且 has_wired=false
 STATUS_AFTER=$(/usr/libexec/rpcd/luci.d01 call status)
 echo "$STATUS_AFTER" | jsonfilter -e '@.mode' | grep -qx 'dumb_ap_mesh'

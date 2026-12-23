@@ -18,7 +18,7 @@ var callApplyWizard = rpc.declare({
 		'enable_plc', 'plc_dev', 'plc_throughput', 'plc_nmk',
 		'enable_wifi_mesh', 'mesh_radio', 'mesh_id', 'mesh_key', 'enable_mtu_1560',
 		'enable_ap', 'enable_ap_2g', 'ap_ssid', 'ap_key', 'ap_encryption', 'ap_channel',
-		'enable_roaming', 'mobility_domain'
+		'enable_roaming', 'mobility_domain', 'lan_proto'
 	],
 	expect: {}
 });
@@ -79,10 +79,35 @@ return view.extend({
 			E('option', { 'value': 'main', 'selected': defaultRole === 'main' ? 'selected' : null }, '主节点（有线连接爱快主路由，可按需开启有线回程）')
 		]);
 
-		var ipEl = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': cfg.ipaddr || '192.168.1.3' });
+		var curLanProto = cfg.lan_proto === 'dhcp' ? 'dhcp' : 'static';
+		var lanProtoEl = E('select', { 'class': 'cbi-input-select' }, [
+			E('option', { 'value': 'dhcp', 'selected': curLanProto === 'dhcp' ? 'selected' : null }, 'DHCP 自动获取（推荐副节点，免冲突）'),
+			E('option', { 'value': 'static', 'selected': curLanProto === 'static' ? 'selected' : null }, '静态固定 IP（主节点推荐，或自定义副节点固定 IP）')
+		]);
+		var dhcpInfoEl = E('div', { 'class': 'cbi-value-description', 'style': 'padding-top:6px;' },
+			'当前生效：' + (cfg.current_ip || '等待分配') +
+			(cfg.current_gateway ? (' / 网关 ' + cfg.current_gateway) : '') +
+			(cfg.current_dns ? (' / DNS ' + cfg.current_dns) : '')
+		);
+
+		var ipEl = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': cfg.ipaddr || cfg.current_ip || '192.168.1.3' });
 		var maskEl = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': cfg.netmask || '255.255.255.0' });
-		var gwEl = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': cfg.gateway || '192.168.1.1' });
-		var dnsEl = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': cfg.dns || '192.168.1.1' });
+		var gwEl = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': cfg.gateway || cfg.current_gateway || '192.168.1.1' });
+		var dnsEl = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': cfg.dns || cfg.current_dns || cfg.current_gateway || '192.168.1.1' });
+		var staticFieldsWrap = E('div', {});
+		var dhcpInfoWrap = E('div', {});
+		function syncLanProtoUI() {
+			var isDhcp = lanProtoEl.value === 'dhcp';
+			staticFieldsWrap.style.display = isDhcp ? 'none' : '';
+			dhcpInfoWrap.style.display = isDhcp ? '' : 'none';
+			if (!isDhcp) {
+				if (!ipEl.value.trim()) ipEl.value = cfg.current_ip || '192.168.1.3';
+				if (!gwEl.value.trim()) gwEl.value = cfg.current_gateway || '192.168.1.1';
+				if (!dnsEl.value.trim()) dnsEl.value = cfg.current_dns || cfg.current_gateway || '192.168.1.1';
+			}
+		}
+		lanProtoEl.addEventListener('change', syncLanProtoUI);
+		syncLanProtoUI();
 		var disableDhcpEl = E('input', { 'type': 'checkbox', 'checked': cfg.disable_dhcp !== false ? 'checked' : null });
 		var disableExtraEl = E('input', { 'type': 'checkbox', 'checked': 'checked' });
 
@@ -179,6 +204,7 @@ return view.extend({
 			var lanPorts = Object.keys(lanPortBoxes).filter(function(p) { return lanPortBoxes[p].checked; });
 			return {
 				role: roleEl.value,
+				lan_proto: lanProtoEl.value,
 				ipaddr: ipEl.value.trim(),
 				netmask: maskEl.value.trim(),
 				gateway: gwEl.value.trim(),
@@ -311,7 +337,9 @@ return view.extend({
 				}
 				var summary = [
 					'节点角色：' + (p.role === 'satellite' ? '副节点（无有线回程）' : '主节点'),
-					'管理 IP：' + p.ipaddr + ' / 网关：' + p.gateway,
+					'管理 IP：' + (p.lan_proto === 'dhcp'
+						? ('DHCP 自动获取' + (cfg.current_ip ? ('（当前 ' + cfg.current_ip + '）') : ''))
+						: (p.ipaddr + ' / 网关：' + p.gateway)),
 					'业务 LAN 口：' + (p.lan_ports || '(无)') + ' + bat0',
 					'有线回程：' + (p.enable_wired ? p.wired_dev : '未启用'),
 					'PLC 回程：' + (p.enable_plc ? (p.plc_dev + ' (' + p.plc_throughput + ')') : '未启用'),
@@ -336,17 +364,17 @@ return view.extend({
 									p.enable_plc, p.plc_dev, p.plc_throughput, p.plc_nmk,
 									p.enable_wifi_mesh, p.mesh_radio, p.mesh_id, p.mesh_key, p.enable_mtu_1560,
 									p.enable_ap, p.enable_ap_2g, p.ap_ssid, p.ap_key, p.ap_encryption, p.ap_channel,
-									p.enable_roaming, p.mobility_domain
+									p.enable_roaming, p.mobility_domain, p.lan_proto
 								).then(function(res) {
 									ui.hideModal();
 									if (res && res.ok) {
-										ui.addNotification(null, E('p', {}, res.message || ('已应用，请访问 http://' + p.ipaddr)));
+										ui.addNotification(null, E('p', {}, res.message || (p.lan_proto === 'dhcp' ? '已应用，继续使用 DHCP 自动获取地址' : ('已应用，请访问 http://' + p.ipaddr))));
 									} else {
 										ui.addNotification(null, E('p', {}, '应用失败：' + ((res && res.error) || '未知错误')), 'error');
 									}
 								}).catch(function(e) {
 									ui.hideModal();
-									ui.addNotification(null, E('p', {}, '请求中断（若管理 IP 已变更属正常现象）：请尝试访问 http://' + p.ipaddr));
+									ui.addNotification(null, E('p', {}, p.lan_proto === 'dhcp' ? '请求中断（网络正在重载，请稍后刷新当前页面）' : ('请求中断（若管理 IP 已变更属正常现象）：请尝试访问 http://' + p.ipaddr)));
 								});
 							}
 						}, '确认写入并应用'),
@@ -386,6 +414,11 @@ return view.extend({
 		}, bakInfo.has_backup ? ('回滚至上次备份 (' + bakInfo.timestamp + ')') : '暂无可用备份');
 
 		wiredWrap.appendChild(makeField('有线回程网口', wiredDevEl, wiredHint));
+		dhcpInfoWrap.appendChild(makeField('当前 DHCP 状态', dhcpInfoEl, '保存时将保持 DHCP 模式，不会改为静态 IP。'));
+		staticFieldsWrap.appendChild(makeField('本机管理 IP', ipEl, '同一网段内每台 D01 需使用不冲突的静态 IP，例如主 192.168.9.10、副 192.168.9.11。'));
+		staticFieldsWrap.appendChild(makeField('子网掩码', maskEl));
+		staticFieldsWrap.appendChild(makeField('主路由网关', gwEl, '爱快主路由 LAN IP。'));
+		staticFieldsWrap.appendChild(makeField('DNS 服务器', dnsEl, '通常与主路由网关相同。'));
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, 'Mesh 哑 AP 向导（batman-adv 三链路混合回程）'),
@@ -398,10 +431,9 @@ return view.extend({
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, '1. 节点角色与管理网络'),
 				makeField('节点角色', roleEl, '副节点无需有线连接主路由，默认不启用有线回程。'),
-				makeField('本机管理 IP', ipEl, '同一网段内每台 D01 需使用不冲突的静态 IP，例如主 192.168.1.2、副 192.168.1.3。'),
-				makeField('子网掩码', maskEl),
-				makeField('主路由网关', gwEl, '爱快主路由 LAN IP。'),
-				makeField('DNS 服务器', dnsEl, '通常与主路由网关相同。'),
+				makeField('管理 IP 获取方式', lanProtoEl, '副节点自动配对后默认 DHCP；如需固定 IP 可切换为「静态固定 IP」（会自动预填当前 DHCP 地址/网关）。'),
+				dhcpInfoWrap,
+				staticFieldsWrap,
 				makeField('关闭 DHCP / IPv6 RA', disableDhcpEl, '哑 AP 必选，防止与主路由抢分配地址。'),
 				makeField('停用冗余服务', disableExtraEl, '哑 AP 推荐：同时停止并禁用 smartdns 与 passwall。')
 			]),

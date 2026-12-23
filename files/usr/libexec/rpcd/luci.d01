@@ -156,6 +156,7 @@ list_methods() {
 		json_add_string "ap_channel" "string"
 		json_add_boolean "enable_roaming" true
 		json_add_string "mobility_domain" "string"
+		json_add_string "lan_proto" "string"
 	json_close_object
 	json_dump
 }
@@ -391,11 +392,28 @@ do_get_wizard() {
 	local enable_roaming=1 mobility_domain=""
 	local p
 
+	local lan_proto current_ip="" current_gateway="" current_dns=""
+	lan_proto=$(uci -q get network.lan.proto)
+	[ -z "$lan_proto" ] && lan_proto="static"
 	ipaddr=$(uci -q get network.lan.ipaddr)
 	netmask=$(uci -q get network.lan.netmask)
 	gateway=$(uci -q get network.lan.gateway)
 	dns=$(uci -q get network.lan.dns)
 	dhcp_ignore=$(uci -q get dhcp.lan.ignore)
+
+	if command -v ubus >/dev/null 2>&1; then
+		local lan_status
+		lan_status=$(ubus call network.interface.lan status 2>/dev/null || true)
+		current_ip=$(echo "$lan_status" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null || true)
+		current_gateway=$(echo "$lan_status" | jsonfilter -e '@.route[0].nexthop' 2>/dev/null || true)
+		current_dns=$(echo "$lan_status" | jsonfilter -e '@["dns-server"][0]' 2>/dev/null || true)
+	fi
+	if [ -z "$current_ip" ]; then
+		current_ip=$(ip -4 addr show br-lan 2>/dev/null | awk '/inet /{print $2; exit}' | cut -d/ -f1)
+	fi
+	if [ -z "$current_gateway" ]; then
+		current_gateway=$(ip route show default 2>/dev/null | awk '/default via/{print $3; exit}')
+	fi
 
 	for sec in $(uci -q show network | sed -n "s/^\(network\.[^=]*\)\.name='br-lan'$/\1/p"); do
 		br_sec="$sec"
@@ -459,10 +477,14 @@ do_get_wizard() {
 
 	json_init
 	json_add_string "role" "$role"
-	json_add_string "ipaddr" "${ipaddr:-192.168.1.3}"
+	json_add_string "lan_proto" "$lan_proto"
+	json_add_string "current_ip" "${current_ip:-}"
+	json_add_string "current_gateway" "${current_gateway:-}"
+	json_add_string "current_dns" "${current_dns:-}"
+	json_add_string "ipaddr" "${ipaddr:-}"
 	json_add_string "netmask" "${netmask:-255.255.255.0}"
-	json_add_string "gateway" "${gateway:-192.168.1.1}"
-	json_add_string "dns" "${dns:-192.168.1.1}"
+	json_add_string "gateway" "${gateway:-}"
+	json_add_string "dns" "${dns:-}"
 	json_add_boolean "disable_dhcp" "$([ "$dhcp_ignore" = "1" ] && echo 1 || echo 0)"
 	json_add_string "lan_ports" "${lan_ports:-lan1}"
 	json_add_boolean "enable_wired" "$enable_wired"
@@ -577,7 +599,7 @@ do_apply_wizard() {
 		return 1
 	}
 
-	local role ipaddr netmask gateway dns disable_dhcp disable_extra_services
+	local role ipaddr netmask gateway dns disable_dhcp disable_extra_services lan_proto
 	local lan_ports enable_wired wired_dev
 	local enable_plc plc_dev plc_throughput plc_nmk
 	local enable_wifi_mesh mesh_radio mesh_id mesh_key enable_mtu_1560
@@ -610,9 +632,11 @@ do_apply_wizard() {
 	json_get_var ap_channel ap_channel
 	json_get_var enable_roaming enable_roaming
 	json_get_var mobility_domain mobility_domain
+	json_get_var lan_proto lan_proto
 
 	# Defaults
 	[ -z "$role" ] && role="satellite"
+	[ -z "$lan_proto" ] && lan_proto="static"
 	[ -z "$netmask" ] && netmask="255.255.255.0"
 	[ -z "$plc_dev" ] && plc_dev="plc0"
 	[ -z "$plc_throughput" ] && plc_throughput="200mbit"
@@ -620,11 +644,16 @@ do_apply_wizard() {
 	[ -z "$ap_encryption" ] && ap_encryption="psk2"
 
 	# Strict validation
-	is_valid_ipv4 "$ipaddr" || { json_err "管理 IP 地址格式无效: $ipaddr"; return 1; }
-	is_valid_ipv4 "$netmask" || { json_err "子网掩码格式无效: $netmask"; return 1; }
-	is_valid_ipv4 "$gateway" || { json_err "网关 IP 格式无效: $gateway"; return 1; }
-	[ -z "$dns" ] && dns="$gateway"
-	is_valid_ipv4 "$dns" || { json_err "DNS IP 格式无效: $dns"; return 1; }
+	if [ "$lan_proto" = "dhcp" ]; then
+		:
+	else
+		lan_proto="static"
+		is_valid_ipv4 "$ipaddr" || { json_err "管理 IP 地址格式无效: $ipaddr"; return 1; }
+		is_valid_ipv4 "$netmask" || { json_err "子网掩码格式无效: $netmask"; return 1; }
+		is_valid_ipv4 "$gateway" || { json_err "网关 IP 格式无效: $gateway"; return 1; }
+		[ -z "$dns" ] && dns="$gateway"
+		is_valid_ipv4 "$dns" || { json_err "DNS IP 格式无效: $dns"; return 1; }
+	fi
 
 	if [ "$enable_wired" = "1" ]; then
 		is_valid_ifname "$wired_dev" || { json_err "已启用有线回程，请选择有效的物理网口"; return 1; }
@@ -750,14 +779,22 @@ do_apply_wizard() {
 	done
 	uci add_list "${br_sec}.ports=bat0"
 
-	# 7. Configure LAN static management IP
+	# 7. Configure LAN management IP (static or DHCP client)
 	uci set network.lan.device='br-lan'
-	uci set network.lan.proto='static'
-	uci set network.lan.ipaddr="$ipaddr"
-	uci set network.lan.netmask="$netmask"
-	uci set network.lan.gateway="$gateway"
-	uci delete network.lan.dns 2>/dev/null || true
-	uci add_list network.lan.dns="$dns"
+	if [ "$lan_proto" = "dhcp" ]; then
+		uci set network.lan.proto='dhcp'
+		uci delete network.lan.ipaddr 2>/dev/null || true
+		uci delete network.lan.netmask 2>/dev/null || true
+		uci delete network.lan.gateway 2>/dev/null || true
+		uci delete network.lan.dns 2>/dev/null || true
+	else
+		uci set network.lan.proto='static'
+		uci set network.lan.ipaddr="$ipaddr"
+		uci set network.lan.netmask="$netmask"
+		uci set network.lan.gateway="$gateway"
+		uci delete network.lan.dns 2>/dev/null || true
+		uci add_list network.lan.dns="$dns"
+	fi
 	uci commit network
 
 	# 8. Configure wireless AP (5G + optional 2.4G dual-band) + 802.11s mesh
@@ -866,8 +903,13 @@ do_apply_wizard() {
 
 	json_init
 	json_add_boolean "ok" 1
-	json_add_string "new_ip" "$ipaddr"
-	json_add_string "message" "配置已保存并正在后台应用，请稍后使用 http://${ipaddr} 访问管理界面"
+	if [ "$lan_proto" = "dhcp" ]; then
+		json_add_string "new_ip" ""
+		json_add_string "message" "配置已保存并正在后台应用，当前保持 DHCP 自动获取 IP 模式"
+	else
+		json_add_string "new_ip" "$ipaddr"
+		json_add_string "message" "配置已保存并正在后台应用，请稍后使用 http://${ipaddr} 访问管理界面"
+	fi
 	json_dump
 }
 
