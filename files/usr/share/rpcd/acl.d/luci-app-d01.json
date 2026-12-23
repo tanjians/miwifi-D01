@@ -11,10 +11,11 @@
 					"export_profile",
 					"backup_info",
 					"gen_nmk",
-					"pair_status"
+					"pair_status",
+					"led_get"
 				]
 			},
-			"uci": [ "d01-plc", "network", "wireless", "dhcp", "system", "usteer" ]
+			"uci": [ "d01-plc", "d01-led", "network", "wireless", "dhcp", "system", "usteer" ]
 		},
 		"write": {
 			"ubus": {
@@ -23,10 +24,12 @@
 					"rollback_wizard",
 					"restart_plc",
 					"pair_start",
-					"pair_stop"
+					"pair_stop",
+					"led_set",
+					"led_test"
 				]
 			},
-			"uci": [ "d01-plc", "network", "wireless", "dhcp", "system" ]
+			"uci": [ "d01-plc", "d01-led", "network", "wireless", "dhcp", "system" ]
 		}
 	}
 }

@@ -108,6 +108,17 @@ list_methods() {
 	json_close_object
 	json_add_object "pair_stop"
 	json_close_object
+	json_add_object "led_get"
+	json_close_object
+	json_add_object "led_set"
+		json_add_boolean "enabled" true
+		json_add_int "brightness" 64
+		json_add_string "color_order" "rgb"
+		json_add_int "weak_throughput_mbps" 30
+	json_close_object
+	json_add_object "led_test"
+		json_add_string "color" "green"
+	json_close_object
 	json_add_object "apply_wizard"
 		json_add_string "role" "string"
 		json_add_string "ipaddr" "string"
@@ -188,8 +199,21 @@ do_status() {
 		bat_tg=$(batctl tg 2>&1)
 	fi
 
+	local led_eval="" led_state="normal" led_color="blue" led_mode="solid"
+	if [ -x /usr/bin/d01-led-ctl ]; then
+		led_eval=$(/usr/bin/d01-led-ctl eval 2>/dev/null || true)
+		if [ -n "$led_eval" ]; then
+			led_state=$(echo "$led_eval" | awk '{print $1}')
+			led_color=$(echo "$led_eval" | awk '{print $2}')
+			led_mode=$(echo "$led_eval" | awk '{print $3}')
+		fi
+	fi
+
 	json_init
 	json_add_string "mode" "$mode"
+	json_add_string "led_state" "${led_state:-normal}"
+	json_add_string "led_color" "${led_color:-blue}"
+	json_add_string "led_mode" "${led_mode:-solid}"
 	json_add_string "hostname" "$(uci -q get system.@system[0].hostname || hostname)"
 	json_add_string "lan_ip" "${lan_ip:-}"
 	json_add_string "gateway" "${gateway:-}"
@@ -992,6 +1016,95 @@ do_pair_stop() {
 	json_dump
 }
 
+do_led_get() {
+	local enabled brightness color_order weak_thr led_eval="" led_state="normal" led_color="blue" led_mode="solid"
+	enabled=$(uci -q get d01-led.settings.enabled || echo "1")
+	brightness=$(uci -q get d01-led.settings.brightness || echo "64")
+	color_order=$(uci -q get d01-led.settings.color_order || echo "rgb")
+	weak_thr=$(uci -q get d01-led.settings.weak_throughput_mbps || echo "30")
+
+	if [ -x /usr/bin/d01-led-ctl ]; then
+		led_eval=$(/usr/bin/d01-led-ctl eval 2>/dev/null || true)
+		if [ -n "$led_eval" ]; then
+			led_state=$(echo "$led_eval" | awk '{print $1}')
+			led_color=$(echo "$led_eval" | awk '{print $2}')
+			led_mode=$(echo "$led_eval" | awk '{print $3}')
+		fi
+	fi
+
+	json_init
+	json_add_boolean "enabled" "$([ "$enabled" = "0" ] && echo 0 || echo 1)"
+	json_add_int "brightness" "${brightness:-64}"
+	json_add_string "color_order" "${color_order:-rgb}"
+	json_add_int "weak_throughput_mbps" "${weak_thr:-30}"
+	json_add_string "state" "${led_state:-normal}"
+	json_add_string "color" "${led_color:-blue}"
+	json_add_string "mode" "${led_mode:-solid}"
+	json_dump
+}
+
+do_led_set() {
+	local input enabled brightness color_order weak_thr
+	input=$(cat)
+	json_load "$input" 2>/dev/null || { json_err "无效的 JSON 请求"; return 1; }
+	json_get_var enabled enabled
+	json_get_var brightness brightness
+	json_get_var color_order color_order
+	json_get_var weak_thr weak_throughput_mbps
+
+	[ "$enabled" = "0" ] || [ "$enabled" = "false" ] && enabled="0" || enabled="1"
+	case "$brightness" in ''|*[!0-9]*) brightness=64 ;; esac
+	[ "$brightness" -lt 1 ] && brightness=1
+	[ "$brightness" -gt 255 ] && brightness=255
+	[ "$color_order" = "grb" ] || color_order="rgb"
+	case "$weak_thr" in ''|*[!0-9]*) weak_thr=30 ;; esac
+	[ "$weak_thr" -lt 1 ] && weak_thr=1
+	[ "$weak_thr" -gt 1000 ] && weak_thr=1000
+
+	uci set d01-led.settings='d01-led'
+	uci set d01-led.settings.enabled="$enabled"
+	uci set d01-led.settings.brightness="$brightness"
+	uci set d01-led.settings.color_order="$color_order"
+	uci set d01-led.settings.weak_throughput_mbps="$weak_thr"
+	uci commit d01-led
+
+	if [ -x /etc/init.d/d01-led ]; then
+		/etc/init.d/d01-led restart >/dev/null 2>&1 || true
+	fi
+
+	json_init
+	json_add_boolean "ok" 1
+	json_add_string "message" "指示灯设置已保存并应用"
+	json_dump
+}
+
+do_led_test() {
+	local input color state
+	input=$(cat)
+	json_load "$input" 2>/dev/null || { json_err "无效的 JSON 请求"; return 1; }
+	json_get_var color color
+	case "$color" in
+		blue)   state="normal" ;;
+		purple) state="weak" ;;
+		green)  state="pair_ok" ;;
+		white)  state="searching" ;;
+		orange) state="rebooting" ;;
+		red)    state="offline" ;;
+		off)    state="off" ;;
+		*)      json_err "不支持的测试颜色: ${color:-}"; return 1 ;;
+	esac
+
+	if [ -x /usr/bin/d01-led-ctl ]; then
+		/usr/bin/d01-led-ctl override "$state" 3 >/dev/null 2>&1 || true
+	fi
+
+	json_init
+	json_add_boolean "ok" 1
+	json_add_string "color" "$color"
+	json_add_string "message" "已触发 ${color} 灯效测试（3 秒后自动恢复）"
+	json_dump
+}
+
 case "$1" in
 	list)
 		list_methods
@@ -1011,6 +1124,9 @@ case "$1" in
 			pair_status)     do_pair_status ;;
 			pair_start)      do_pair_start ;;
 			pair_stop)       do_pair_stop ;;
+			led_get)         do_led_get ;;
+			led_set)         do_led_set ;;
+			led_test)        do_led_test ;;
 			*)
 				json_err "unknown method: $2"
 				exit 1
