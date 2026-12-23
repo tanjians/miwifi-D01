@@ -178,6 +178,10 @@ apply_joined_profile() {
 	fi
 
 	if [ -n "$ap_ssid" ]; then
+		# Remove factory open Wi-Fi interfaces once paired AP is configured
+		for def_if in $(uci -q show wireless | sed -n "s/^wireless\.\(default_[^.=]*\)=wifi-iface$/\1/p"); do
+			uci delete "wireless.${def_if}" 2>/dev/null || true
+		done
 		uci delete wireless.ap_5g 2>/dev/null || true
 		uci set wireless.ap_5g='wifi-iface'
 		uci set wireless.ap_5g.device="$mesh_radio"
