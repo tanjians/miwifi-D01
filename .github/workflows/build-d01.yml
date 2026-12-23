@@ -39,7 +39,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Free up disk space
         run: |
@@ -130,7 +130,7 @@ jobs:
           grep -E 'CONFIG_PACKAGE_open-plc-utils-(plchost|modpib|plctool)=' .config || true
 
       - name: Cache OpenWrt dl directory
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: openwrt/dl
           key: openwrt-dl-${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}-${{ hashFiles('configs/*.config', 'scripts/*.sh') }}
@@ -139,7 +139,7 @@ jobs:
             openwrt-dl-
 
       - name: Cache OpenWrt ccache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: openwrt/.ccache
           key: openwrt-ccache-${{ inputs.openwrt_ref || 'e8dd3e1e151387c809c63eb49df1bfd3a309672b' }}-${{ hashFiles('configs/*.config', 'scripts/*.sh') }}-${{ github.run_id }}
@@ -149,7 +149,7 @@ jobs:
             openwrt-ccache-
 
       - name: Cache OpenWrt tools and toolchain
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             openwrt/staging_dir/host
@@ -244,7 +244,7 @@ jobs:
 
       - name: Upload firmware artifacts
         if: ${{ !cancelled() && hashFiles('release-assets/*') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: openwrt-miwifi-d01-${{ github.run_number }}
           path: release-assets/*
@@ -252,7 +252,7 @@ jobs:
 
       - name: Upload custom ImageBuilder artifact
         if: ${{ success() && hashFiles('ib-assets/openwrt-imagebuilder-*') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: openwrt-d01-imagebuilder
           path: ib-assets/*
