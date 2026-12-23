@@ -37,7 +37,7 @@ jobs:
       - name: Validate custom Web UI and scripts
         run: |
           jq empty files/usr/share/luci/menu.d/luci-app-d01.json files/usr/share/rpcd/acl.d/luci-app-d01.json
-          sh -n files/usr/libexec/rpcd/luci.d01 files/usr/bin/d01-auto-pair files/www/cgi-bin/d01-pair files/etc/init.d/d01-plc files/etc/init.d/d01-auto-pair files/etc/uci-defaults/99-d01-custom
+          sh -n files/usr/libexec/rpcd/luci.d01 files/usr/bin/d01-auto-pair files/usr/bin/d01-led-ctl files/www/cgi-bin/d01-pair files/etc/init.d/d01-plc files/etc/init.d/d01-auto-pair files/etc/init.d/d01-led files/etc/rc.button/wps files/etc/rc.button/reset files/etc/uci-defaults/99-d01-custom
           python3 tests/test_luci_d01.py
 
       - name: Download custom ImageBuilder artifact
@@ -74,8 +74,12 @@ jobs:
           chmod +x custom-files/etc/uci-defaults/99-d01-custom \
                    custom-files/etc/init.d/d01-plc \
                    custom-files/etc/init.d/d01-auto-pair \
+                   custom-files/etc/init.d/d01-led \
+                   custom-files/etc/rc.button/wps \
+                   custom-files/etc/rc.button/reset \
                    custom-files/usr/libexec/rpcd/luci.d01 \
                    custom-files/usr/bin/d01-auto-pair \
+                   custom-files/usr/bin/d01-led-ctl \
                    custom-files/www/cgi-bin/d01-pair
 
           LAN_IP="${{ inputs.lan_ip || '192.168.31.1' }}"
