@@ -12,6 +12,9 @@ PAIRED_FLAG="/etc/d01-paired"
 BACKUP_DIR="/etc/d01-backup/last"
 POLL_INTERVAL="${D01_PAIR_INTERVAL:-5}"
 ONCE="${D01_PAIR_ONCE:-0}"
+PAIR_SSID="D01-PAIR-SETUP"
+PAIR_KEY="d01-pair-setup-v1"
+PAIR_GATEWAY="192.168.250.1"
 
 log_msg() {
 	logger -t d01-auto-pair "$1" 2>/dev/null || echo "[d01-auto-pair] $1"
@@ -265,12 +268,117 @@ apply_joined_profile() {
 	return 0
 }
 
+find_2g_radio() {
+	local r=""
+	for s in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)\.band='2g'$/\1/p"); do
+		r="$s"
+		break
+	done
+	[ -z "$r" ] && r="radio0"
+	echo "$r"
+}
+
+cleanup_pair_sta() {
+	local changed=0
+	if uci -q get wireless.pair_sta >/dev/null 2>&1; then
+		uci delete wireless.pair_sta 2>/dev/null || true
+		uci commit wireless
+		changed=1
+	fi
+	if uci -q get network.d01pair_wan >/dev/null 2>&1; then
+		uci delete network.d01pair_wan 2>/dev/null || true
+		uci commit network
+		changed=1
+	fi
+	if uci -q get firewall.d01pair_wan >/dev/null 2>&1; then
+		uci delete firewall.d01pair_wan 2>/dev/null || true
+		uci commit firewall
+		changed=1
+	fi
+	if [ "$changed" = "1" ]; then
+		local r
+		r=$(find_2g_radio)
+		command -v wifi >/dev/null 2>&1 && wifi reload "$r" >/dev/null 2>&1 || true
+		command -v ubus >/dev/null 2>&1 && ubus call network reload >/dev/null 2>&1 || true
+	fi
+}
+
+try_pair_wifi() {
+	local node_name="$1"
+	local mac="$2"
+	local r phy_if scan_out url resp got_ip=0 i
+
+	command -v iwinfo >/dev/null 2>&1 || return 1
+	r=$(find_2g_radio)
+	uci -q get "wireless.${r}" >/dev/null 2>&1 || return 1
+
+	# Ensure 2.4GHz radio is up temporarily for scanning
+	if [ "$(uci -q get "wireless.${r}.disabled")" = "1" ]; then
+		uci set "wireless.${r}.disabled=0"
+		uci commit wireless
+		command -v wifi >/dev/null 2>&1 && wifi reload "$r" >/dev/null 2>&1 || true
+		sleep 2
+	fi
+
+	# Find active 2.4GHz interface (or fall back to radio name)
+	phy_if=$(iwinfo 2>/dev/null | awk '/ESSID:/ {ifname=$1} /2\.4 GHz|Channel: [0-9] |Channel: 1[0-4] / {if (ifname) {print ifname; exit}}')
+	[ -z "$phy_if" ] && phy_if="$r"
+
+	scan_out=$(iwinfo "$phy_if" scan 2>/dev/null || true)
+	echo "$scan_out" | grep -q "ESSID: \"${PAIR_SSID}\"" || return 1
+
+	log_msg "detected pairing Wi-Fi ${PAIR_SSID}, connecting temporarily..."
+
+	uci set network.d01pair_wan='interface'
+	uci set network.d01pair_wan.proto='dhcp'
+	uci commit network
+
+	uci set wireless.pair_sta='wifi-iface'
+	uci set wireless.pair_sta.device="$r"
+	uci set wireless.pair_sta.network='d01pair_wan'
+	uci set wireless.pair_sta.mode='sta'
+	uci set wireless.pair_sta.ssid="$PAIR_SSID"
+	uci set wireless.pair_sta.encryption='psk2'
+	uci set wireless.pair_sta.key="$PAIR_KEY"
+	uci commit wireless
+
+	command -v ubus >/dev/null 2>&1 && ubus call network reload >/dev/null 2>&1 || true
+	command -v wifi >/dev/null 2>&1 && wifi reload "$r" >/dev/null 2>&1 || true
+
+	# Wait up to 20s to obtain 192.168.250.x DHCP lease from master
+	for i in 1 2 3 4 5 6 7 8 9 10; do
+		if ubus call network.interface.d01pair_wan status 2>/dev/null | grep -q '"192\.168\.250\.'; then
+			got_ip=1
+			break
+		fi
+		sleep 2
+	done
+
+	if [ "$got_ip" != "1" ]; then
+		log_msg "failed to obtain DHCP lease on ${PAIR_SSID}"
+		cleanup_pair_sta
+		return 1
+	fi
+
+	url="http://${PAIR_GATEWAY}/cgi-bin/d01-pair"
+	resp=$(curl -fsS --connect-timeout 3 --max-time 6 "${url}?action=join&node=${node_name}&mac=${mac}" 2>/dev/null || true)
+	cleanup_pair_sta
+
+	if echo "$resp" | grep -q '"mesh_id"'; then
+		if apply_joined_profile "$resp" "$node_name" "$url"; then
+			return 0
+		fi
+	fi
+	return 1
+}
+
 try_pair_once() {
 	local mac suffix node_name host url resp
 	mac=$(get_node_mac)
 	suffix=$(get_node_suffix "$mac")
 	node_name="D01-${suffix}"
 
+	# Fast path: wired or default PLC already reaches master
 	for host in $(get_candidate_hosts); do
 		# Support full URL (for tests) or plain IP/host
 		case "$host" in
@@ -285,6 +393,11 @@ try_pair_once() {
 			fi
 		fi
 	done
+
+	# Wireless fallback: discover temporary D01-PAIR-SETUP AP (zero cables needed)
+	if [ -z "${D01_PAIR_TARGETS:-}" ]; then
+		try_pair_wifi "$node_name" "$mac" && return 0
+	fi
 	return 1
 }
 

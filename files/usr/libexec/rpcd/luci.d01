@@ -9,6 +9,10 @@ BACKUP_DIR="/etc/d01-backup/last"
 PAIR_DIR="/var/run/d01-pair"
 PAIR_STATE="${PAIR_DIR}/state.json"
 PAIR_LOG="${PAIR_DIR}/joined.log"
+PAIR_GEN="${PAIR_DIR}/gen"
+PAIR_SSID="D01-PAIR-SETUP"
+PAIR_KEY="d01-pair-setup-v1"
+PAIR_IP="192.168.250.1"
 
 json_err() {
 	json_init
@@ -794,8 +798,115 @@ do_rollback_wizard() {
 	json_dump
 }
 
+find_2g_radio() {
+	local r=""
+	for s in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)\.band='2g'$/\1/p"); do
+		r="$s"
+		break
+	done
+	[ -z "$r" ] && r="radio0"
+	echo "$r"
+}
+
+start_pair_wifi() {
+	local r
+	r=$(find_2g_radio)
+	uci -q get "wireless.${r}" >/dev/null 2>&1 || return 0
+
+	# Dedicated isolated subnet (192.168.250.1/24)
+	uci set network.d01pair='interface'
+	uci set network.d01pair.proto='static'
+	uci set network.d01pair.ipaddr="$PAIR_IP"
+	uci set network.d01pair.netmask='255.255.255.0'
+	uci commit network
+
+	uci set dhcp.d01pair='dhcp'
+	uci set dhcp.d01pair.interface='d01pair'
+	uci set dhcp.d01pair.start='10'
+	uci set dhcp.d01pair.limit='20'
+	uci set dhcp.d01pair.leasetime='5m'
+	uci set dhcp.d01pair.force='1'
+	uci commit dhcp
+
+	# Isolated firewall zone: allow DHCP + HTTP pairing CGI only, deny forwarding
+	uci set firewall.d01pair='zone'
+	uci set firewall.d01pair.name='d01pair'
+	uci add_list firewall.d01pair.network='d01pair'
+	uci set firewall.d01pair.input='REJECT'
+	uci set firewall.d01pair.output='ACCEPT'
+	uci set firewall.d01pair.forward='REJECT'
+	uci set firewall.d01pair_dhcp='rule'
+	uci set firewall.d01pair_dhcp.name='Allow-D01Pair-DHCP'
+	uci set firewall.d01pair_dhcp.src='d01pair'
+	uci set firewall.d01pair_dhcp.proto='udp'
+	uci set firewall.d01pair_dhcp.dest_port='67'
+	uci set firewall.d01pair_dhcp.target='ACCEPT'
+	uci set firewall.d01pair_http='rule'
+	uci set firewall.d01pair_http.name='Allow-D01Pair-HTTP'
+	uci set firewall.d01pair_http.src='d01pair'
+	uci set firewall.d01pair_http.proto='tcp'
+	uci set firewall.d01pair_http.dest_port='80'
+	uci set firewall.d01pair_http.target='ACCEPT'
+	uci commit firewall
+
+	# Temporary pairing AP on 2.4GHz (does not disturb 5GHz 802.11s backhaul)
+	uci set "wireless.${r}.disabled=0"
+	uci set wireless.pair_ap='wifi-iface'
+	uci set wireless.pair_ap.device="$r"
+	uci set wireless.pair_ap.network='d01pair'
+	uci set wireless.pair_ap.mode='ap'
+	uci set wireless.pair_ap.ssid="$PAIR_SSID"
+	uci set wireless.pair_ap.encryption='psk2'
+	uci set wireless.pair_ap.key="$PAIR_KEY"
+	uci commit wireless
+
+	if command -v ubus >/dev/null 2>&1; then
+		ubus call network reload >/dev/null 2>&1 || true
+	fi
+	[ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
+	[ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+	command -v wifi >/dev/null 2>&1 && wifi reload "$r" >/dev/null 2>&1 || true
+}
+
+stop_pair_wifi() {
+	local changed=0
+	if uci -q get wireless.pair_ap >/dev/null 2>&1; then
+		uci delete wireless.pair_ap 2>/dev/null || true
+		uci commit wireless
+		changed=1
+	fi
+	if uci -q get network.d01pair >/dev/null 2>&1; then
+		uci delete network.d01pair 2>/dev/null || true
+		uci commit network
+		changed=1
+	fi
+	if uci -q get dhcp.d01pair >/dev/null 2>&1; then
+		uci delete dhcp.d01pair 2>/dev/null || true
+		uci commit dhcp
+		changed=1
+	fi
+	if uci -q get firewall.d01pair >/dev/null 2>&1; then
+		uci delete firewall.d01pair 2>/dev/null || true
+		uci delete firewall.d01pair_dhcp 2>/dev/null || true
+		uci delete firewall.d01pair_http 2>/dev/null || true
+		uci commit firewall
+		changed=1
+	fi
+
+	if [ "$changed" = "1" ]; then
+		local r
+		r=$(find_2g_radio)
+		command -v wifi >/dev/null 2>&1 && wifi reload "$r" >/dev/null 2>&1 || true
+		if command -v ubus >/dev/null 2>&1; then
+			ubus call network reload >/dev/null 2>&1 || true
+		fi
+		[ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
+		[ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+	fi
+}
+
 do_pair_status() {
-	local active=0 expires_in=0 remaining=0 joined_log=""
+	local active=0 expires_in=0 remaining=0 joined_log="" wifi_active=0
 	if [ -f "$PAIR_STATE" ]; then
 		local now expires_at
 		now=$(date +%s)
@@ -807,12 +918,16 @@ do_pair_status() {
 			expires_in=$((expires_at - now))
 		else
 			rm -f "$PAIR_STATE"
+			stop_pair_wifi >/dev/null 2>&1 &
 		fi
 	fi
+	[ -n "$(uci -q get wireless.pair_ap.ssid)" ] && wifi_active=1
 	[ -f "$PAIR_LOG" ] && joined_log=$(tail -n 20 "$PAIR_LOG" 2>/dev/null)
 
 	json_init
 	json_add_boolean "active" "$active"
+	json_add_boolean "wifi_active" "$wifi_active"
+	json_add_string "pair_ssid" "$PAIR_SSID"
 	json_add_int "expires_in" "${expires_in:-0}"
 	json_add_int "remaining" "${remaining:-0}"
 	json_add_string "joined_log" "${joined_log:-}"
@@ -820,7 +935,7 @@ do_pair_status() {
 }
 
 do_pair_start() {
-	local input duration=120 max_nodes=1 now expires_at
+	local input duration=120 max_nodes=1 now expires_at gen
 	input=$(cat)
 	if [ -n "$input" ]; then
 		json_load "$input" 2>/dev/null || true
@@ -839,6 +954,8 @@ do_pair_start() {
 	mkdir -p -m 700 "$PAIR_DIR" || { json_err "创建配对目录失败"; return 1; }
 	now=$(date +%s)
 	expires_at=$((now + duration))
+	gen="${now}-$$"
+	echo "$gen" > "$PAIR_GEN"
 
 	json_init
 	json_add_int "expires_at" "$expires_at"
@@ -846,19 +963,32 @@ do_pair_start() {
 	json_add_string "token" ""
 	json_dump > "${PAIR_STATE}.tmp" && mv -f "${PAIR_STATE}.tmp" "$PAIR_STATE"
 
+	start_pair_wifi >/dev/null 2>&1 || true
+
+	# Auto-cleanup watchdog when pairing window expires
+	(
+		sleep "$duration"
+		if [ "$(cat "$PAIR_GEN" 2>/dev/null)" = "$gen" ]; then
+			rm -f "$PAIR_STATE"
+			stop_pair_wifi
+		fi
+	) >/dev/null 2>&1 &
+
 	json_init
 	json_add_boolean "ok" 1
 	json_add_int "expires_in" "$duration"
 	json_add_int "remaining" "$max_nodes"
-	json_add_string "message" "配对窗口已开启（${duration} 秒，最多接入 ${max_nodes} 台副节点）"
+	json_add_string "pair_ssid" "$PAIR_SSID"
+	json_add_string "message" "配对窗口与临时 Wi-Fi (${PAIR_SSID}) 已开启（${duration} 秒，最多接入 ${max_nodes} 台副节点）"
 	json_dump
 }
 
 do_pair_stop() {
-	rm -f "$PAIR_STATE"
+	rm -f "$PAIR_STATE" "$PAIR_GEN"
+	stop_pair_wifi >/dev/null 2>&1 || true
 	json_init
 	json_add_boolean "ok" 1
-	json_add_string "message" "配对窗口已关闭"
+	json_add_string "message" "配对窗口与临时 Wi-Fi 已关闭"
 	json_dump
 }
 

@@ -25,9 +25,9 @@ function renderState(container, data) {
 			active ? '配对窗口已开启 — 等待副 D01 自动加入' : '配对窗口已关闭（安全状态）'),
 		active
 			? E('div', { 'style': 'font-size:1.05em;' },
-				'剩余时间：' + (data.expires_in || 0) + ' 秒　|　剩余可接入名额：' + (data.remaining || 0) + ' 台')
+				'剩余时间：' + (data.expires_in || 0) + ' 秒　|　剩余名额：' + (data.remaining || 0) + ' 台　|　配对 Wi-Fi：' + (data.wifi_active ? ((data.pair_ssid || 'D01-PAIR-SETUP') + '（已开启）') : '准备中'))
 			: E('div', { 'style': 'opacity:0.75;' },
-				'平时不会响应任何自动加入请求。点击下方按钮开启限时窗口，副 D01 插电即可自动加入。')
+				'平时完全关闭配对窗口与临时 Wi-Fi。点击下方按钮后，主节点会在 2.4GHz 上临时开启 D01-PAIR-SETUP（独立隔离网段，到期自动销毁），新副 D01 插电即可自动发现并加入。')
 	]);
 
 	var logBox = E('div', { 'class': 'cbi-section' }, [
@@ -105,7 +105,7 @@ return view.extend({
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, '一键自动配对（全程只操作主 D01）'),
 			E('div', { 'class': 'cbi-map-descr' },
-				'无需同时连接主、副 D01，也无需手动抄写配对码。将未组网的新副 D01 插上电后，只需在本页点击「允许新节点加入」，副 D01 就会自动拉取共享配置、关闭自身 DHCP、通过爱快自动领 IP（主机名 D01-XXXX）并接入 PLC + 802.11s 双链路 Mesh。'),
+				'无需同时连接主、副 D01，也无需插网线或一致的默认 PLC NMK。点击开启后，主 D01 会临时广播 2.4GHz 配对 Wi-Fi（D01-PAIR-SETUP），新副 D01 插电即自动连入拉取配置、切为哑 AP、通过爱快领 IP（主机名 D01-XXXX）并接入 PLC + 802.11s 双链路 Mesh。'),
 
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, '操作步骤'),
