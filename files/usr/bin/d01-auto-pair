@@ -64,7 +64,7 @@ apply_joined_profile() {
 	}
 
 	local gateway dns netmask plc_nmk plc_throughput mesh_radio mesh_id mesh_key
-	local ap_ssid ap_key ap_encryption ap_channel enable_roaming mobility_domain
+	local ap_ssid ap_key ap_encryption ap_channel enable_ap_2g enable_roaming mobility_domain
 	json_get_var gateway gateway
 	json_get_var dns dns
 	json_get_var netmask netmask
@@ -73,6 +73,7 @@ apply_joined_profile() {
 	json_get_var mesh_radio mesh_radio
 	json_get_var mesh_id mesh_id
 	json_get_var mesh_key mesh_key
+	json_get_var enable_ap_2g enable_ap_2g
 	json_get_var ap_ssid ap_ssid
 	json_get_var ap_key ap_key
 	json_get_var ap_encryption ap_encryption
@@ -165,7 +166,9 @@ apply_joined_profile() {
 	fi
 	uci commit d01-plc
 
-	# 5. Wireless 802.11s backhaul + AP roaming
+	# 5. Wireless 802.11s backhaul + dual-band AP roaming (5G + 2.4G)
+	uci set "wireless.${mesh_radio}.country=CN"
+	uci set "wireless.${mesh_radio}.htmode=VHT80"
 	if [ -n "$ap_channel" ]; then
 		uci set "wireless.${mesh_radio}.channel=$ap_channel"
 		uci set "wireless.${mesh_radio}.disabled=0"
@@ -187,6 +190,35 @@ apply_joined_profile() {
 			uci set wireless.ap_5g.mobility_domain="${mobility_domain:-a1b2}"
 			uci set wireless.ap_5g.ft_over_ds='0'
 			uci set wireless.ap_5g.ft_psk_generate_local='1'
+		fi
+
+		uci delete wireless.ap_2g 2>/dev/null || true
+		if [ "${enable_ap_2g:-1}" = "1" ] || [ "$enable_ap_2g" = "true" ]; then
+			local radio_2g=""
+			for s in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)\.band='2g'$/\1/p"); do
+				radio_2g="$s"
+				break
+			done
+			[ -z "$radio_2g" ] && radio_2g="radio0"
+			if [ "$radio_2g" != "$mesh_radio" ] && uci -q get "wireless.${radio_2g}" >/dev/null; then
+				uci set "wireless.${radio_2g}.country=CN"
+				uci set "wireless.${radio_2g}.disabled=0"
+				uci set wireless.ap_2g='wifi-iface'
+				uci set wireless.ap_2g.device="$radio_2g"
+				uci set wireless.ap_2g.network='lan'
+				uci set wireless.ap_2g.mode='ap'
+				uci set wireless.ap_2g.ssid="$ap_ssid"
+				uci set wireless.ap_2g.encryption="$ap_encryption"
+				[ "$ap_encryption" != "none" ] && [ -n "$ap_key" ] && uci set wireless.ap_2g.key="$ap_key"
+				if [ "$enable_roaming" = "1" ] || [ "$enable_roaming" = "true" ]; then
+					uci set wireless.ap_2g.ieee80211r='1'
+					uci set wireless.ap_2g.ieee80211k='1'
+					uci set wireless.ap_2g.ieee80211v='1'
+					uci set wireless.ap_2g.mobility_domain="${mobility_domain:-a1b2}"
+					uci set wireless.ap_2g.ft_over_ds='0'
+					uci set wireless.ap_2g.ft_psk_generate_local='1'
+				fi
+			fi
 		fi
 	fi
 

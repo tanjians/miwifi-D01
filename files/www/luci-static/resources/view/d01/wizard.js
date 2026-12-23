@@ -17,7 +17,7 @@ var callApplyWizard = rpc.declare({
 		'enable_wired', 'wired_dev',
 		'enable_plc', 'plc_dev', 'plc_throughput', 'plc_nmk',
 		'enable_wifi_mesh', 'mesh_radio', 'mesh_id', 'mesh_key', 'enable_mtu_1560',
-		'enable_ap', 'ap_ssid', 'ap_key', 'ap_encryption', 'ap_channel',
+		'enable_ap', 'enable_ap_2g', 'ap_ssid', 'ap_key', 'ap_encryption', 'ap_channel',
 		'enable_roaming', 'mobility_domain'
 	],
 	expect: {}
@@ -129,6 +129,7 @@ return view.extend({
 
 		// AP 与 802.11k/v/r 漫游
 		var enableApEl = E('input', { 'type': 'checkbox', 'checked': cfg.enable_ap !== false ? 'checked' : null });
+		var enableAp2gEl = E('input', { 'type': 'checkbox', 'checked': cfg.enable_ap_2g !== false ? 'checked' : null });
 		var apSsidEl = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': cfg.ap_ssid || '', 'placeholder': '例如 MyHome-WiFi' });
 		var apEncEl = E('select', { 'class': 'cbi-input-select' }, [
 			E('option', { 'value': 'psk2', 'selected': (cfg.ap_encryption || 'psk2') === 'psk2' ? 'selected' : null }, 'WPA2-PSK (兼容性最佳)'),
@@ -136,7 +137,7 @@ return view.extend({
 			E('option', { 'value': 'sae-mixed', 'selected': cfg.ap_encryption === 'sae-mixed' ? 'selected' : null }, 'WPA2/WPA3 混合')
 		]);
 		var apKeyEl = E('input', { 'type': 'password', 'class': 'cbi-input-text', 'value': cfg.ap_key || '', 'placeholder': 'Wi-Fi 密码（至少 8 位）' });
-		var apChanEl = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': cfg.ap_channel || '36', 'placeholder': '所有节点须同信道，如 36' });
+		var apChanEl = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': cfg.ap_channel || '149', 'placeholder': '推荐 149（CN 功率更高），所有节点须同信道' });
 		var enableRoamingEl = E('input', { 'type': 'checkbox', 'checked': cfg.enable_roaming !== false ? 'checked' : null });
 		var mdEl = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': cfg.mobility_domain || 'a1b2', 'placeholder': '4 位十六进制，如 a1b2' });
 
@@ -197,6 +198,7 @@ return view.extend({
 				mesh_key: meshKeyEl.value,
 				enable_mtu_1560: mtuEl.checked,
 				enable_ap: enableApEl.checked,
+				enable_ap_2g: enableAp2gEl.checked,
 				ap_ssid: apSsidEl.value.trim(),
 				ap_key: apKeyEl.value,
 				ap_encryption: apEncEl.value,
@@ -275,6 +277,7 @@ return view.extend({
 									if (d.mesh_radio) meshRadioEl.value = d.mesh_radio;
 									if (d.mesh_id) meshIdEl.value = d.mesh_id;
 									if (d.mesh_key) meshKeyEl.value = d.mesh_key;
+									if (typeof d.enable_ap_2g === 'boolean') enableAp2gEl.checked = d.enable_ap_2g;
 									if (d.ap_ssid) apSsidEl.value = d.ap_ssid;
 									if (d.ap_key) apKeyEl.value = d.ap_key;
 									if (d.ap_encryption) apEncEl.value = d.ap_encryption;
@@ -313,6 +316,7 @@ return view.extend({
 					'有线回程：' + (p.enable_wired ? p.wired_dev : '未启用'),
 					'PLC 回程：' + (p.enable_plc ? (p.plc_dev + ' (' + p.plc_throughput + ')') : '未启用'),
 					'无线回程：' + (p.enable_wifi_mesh ? (p.mesh_radio + ' / ' + p.mesh_id + ' / mesh_fwding=0') : '未启用'),
+					'无线 AP：' + (p.enable_ap ? (p.ap_ssid + ' / 5G 信道 ' + p.ap_channel + ' (VHT80)' + (p.enable_ap_2g ? ' + 2.4G 双频合一' : '')) : '未启用'),
 					'关闭 DHCP/RA：' + (p.disable_dhcp ? '是' : '否'),
 					'停用冗余服务：' + (p.disable_extra_services ? '是（smartdns / passwall）' : '否')
 				];
@@ -331,7 +335,7 @@ return view.extend({
 									p.enable_wired, p.wired_dev,
 									p.enable_plc, p.plc_dev, p.plc_throughput, p.plc_nmk,
 									p.enable_wifi_mesh, p.mesh_radio, p.mesh_id, p.mesh_key, p.enable_mtu_1560,
-									p.enable_ap, p.ap_ssid, p.ap_key, p.ap_encryption, p.ap_channel,
+									p.enable_ap, p.enable_ap_2g, p.ap_ssid, p.ap_key, p.ap_encryption, p.ap_channel,
 									p.enable_roaming, p.mobility_domain
 								).then(function(res) {
 									ui.hideModal();
@@ -421,10 +425,11 @@ return view.extend({
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, '3. 无线 AP 与 802.11k/v/r 无缝漫游'),
 				makeField('配置主 Wi-Fi AP', enableApEl),
+				makeField('同时开启 2.4GHz（双频合一）', enableAp2gEl, '穿墙/远距离强烈建议开启！与 5GHz 共用 SSID/密码及 802.11k/v/r 无缝切换。'),
 				makeField('Wi-Fi SSID', apSsidEl, '所有 D01 保持完全一致。'),
 				makeField('加密方式', apEncEl),
 				makeField('Wi-Fi 密码', apKeyEl),
-				makeField('无线信道', apChanEl, '802.11s 要求所有节点同射频工作在相同信道。'),
+				makeField('5GHz 无线信道', apChanEl, 'CN 法规下 149–165 允许发射功率更高，穿墙优于 36（默认设为 VHT80）；802.11s 要求所有节点同信道。'),
 				makeField('开启 802.11k/v/r', enableRoamingEl),
 				makeField('Mobility Domain', mdEl, '所有 D01 须一致（4 位十六进制）。')
 			]),

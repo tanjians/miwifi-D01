@@ -125,6 +125,7 @@ list_methods() {
 		json_add_string "mesh_key" "string"
 		json_add_boolean "enable_mtu_1560" true
 		json_add_boolean "enable_ap" true
+		json_add_boolean "enable_ap_2g" true
 		json_add_string "ap_ssid" "string"
 		json_add_string "ap_key" "string"
 		json_add_string "ap_encryption" "string"
@@ -284,7 +285,7 @@ do_get_wizard() {
 	local enable_plc=1 plc_dev="plc0" plc_throughput="200mbit" plc_nmk=""
 	local enable_wifi_mesh=1 mesh_radio="radio1" mesh_id="" mesh_key=""
 	local enable_mtu_1560=1
-	local enable_ap=1 ap_ssid="" ap_key="" ap_encryption="psk2" ap_channel="36"
+	local enable_ap=1 enable_ap_2g=1 ap_ssid="" ap_key="" ap_encryption="psk2" ap_channel="149"
 	local enable_roaming=1 mobility_domain=""
 	local p
 
@@ -351,6 +352,7 @@ do_get_wizard() {
 		[ "$(uci -q get wireless.ap_5g.ieee80211r)" = "1" ] && enable_roaming=1 || enable_roaming=0
 		local r=$(uci -q get wireless.ap_5g.device)
 		[ -n "$r" ] && ap_channel=$(uci -q get "wireless.${r}.channel")
+		[ -n "$(uci -q get wireless.ap_2g.ssid)" ] && enable_ap_2g=1 || enable_ap_2g=0
 	fi
 
 	json_init
@@ -373,10 +375,11 @@ do_get_wizard() {
 	json_add_string "mesh_key" "${mesh_key:-}"
 	json_add_boolean "enable_mtu_1560" "$enable_mtu_1560"
 	json_add_boolean "enable_ap" "$enable_ap"
+	json_add_boolean "enable_ap_2g" "$enable_ap_2g"
 	json_add_string "ap_ssid" "${ap_ssid:-}"
 	json_add_string "ap_key" "${ap_key:-}"
 	json_add_string "ap_encryption" "${ap_encryption:-psk2}"
-	json_add_string "ap_channel" "${ap_channel:-36}"
+	json_add_string "ap_channel" "${ap_channel:-149}"
 	json_add_boolean "enable_roaming" "$enable_roaming"
 	json_add_string "mobility_domain" "${mobility_domain:-}"
 	json_dump
@@ -396,10 +399,11 @@ do_export_profile() {
 	json_add_string "mesh_radio" "$mesh_radio"
 	json_add_string "mesh_id" "$(uci -q get wireless.mesh_5g.mesh_id || echo d01-mesh-backhaul)"
 	json_add_string "mesh_key" "$(uci -q get wireless.mesh_5g.key)"
+	json_add_boolean "enable_ap_2g" "$([ -n "$(uci -q get wireless.ap_2g.ssid)" ] && echo 1 || echo 0)"
 	json_add_string "ap_ssid" "$(uci -q get wireless.ap_5g.ssid)"
 	json_add_string "ap_key" "$(uci -q get wireless.ap_5g.key)"
 	json_add_string "ap_encryption" "$(uci -q get wireless.ap_5g.encryption || echo psk2)"
-	json_add_string "ap_channel" "$(uci -q get "wireless.${mesh_radio}.channel" || echo 36)"
+	json_add_string "ap_channel" "$(uci -q get "wireless.${mesh_radio}.channel" || echo 149)"
 	json_add_boolean "enable_roaming" "$([ "$(uci -q get wireless.ap_5g.ieee80211r)" = "1" ] && echo 1 || echo 0)"
 	json_add_string "mobility_domain" "$(uci -q get wireless.ap_5g.mobility_domain)"
 	json_dump
@@ -475,7 +479,7 @@ do_apply_wizard() {
 	local lan_ports enable_wired wired_dev
 	local enable_plc plc_dev plc_throughput plc_nmk
 	local enable_wifi_mesh mesh_radio mesh_id mesh_key enable_mtu_1560
-	local enable_ap ap_ssid ap_key ap_encryption ap_channel enable_roaming mobility_domain
+	local enable_ap ap_enable enable_ap_2g ap_ssid ap_key ap_encryption ap_channel enable_roaming mobility_domain
 
 	json_get_var role role
 	json_get_var ipaddr ipaddr
@@ -497,6 +501,7 @@ do_apply_wizard() {
 	json_get_var mesh_key mesh_key
 	json_get_var enable_mtu_1560 enable_mtu_1560
 	json_get_var ap_enable enable_ap
+	json_get_var enable_ap_2g enable_ap_2g
 	json_get_var ap_ssid ap_ssid
 	json_get_var ap_key ap_key
 	json_get_var ap_encryption ap_encryption
@@ -652,8 +657,10 @@ do_apply_wizard() {
 	uci add_list network.lan.dns="$dns"
 	uci commit network
 
-	# 8. Configure wireless AP + 802.11s mesh
-	if [ -n "$ap_channel" ] && [ "$enable_wifi_mesh" = "1" ]; then
+	# 8. Configure wireless AP (5G + optional 2.4G dual-band) + 802.11s mesh
+	uci set "wireless.${mesh_radio}.country=CN"
+	uci set "wireless.${mesh_radio}.htmode=VHT80"
+	if [ -n "$ap_channel" ] && [ "$enable_wifi_mesh" = "1" -o "$ap_enable" = "1" ]; then
 		uci set "wireless.${mesh_radio}.channel=$ap_channel"
 		uci set "wireless.${mesh_radio}.disabled=0"
 	fi
@@ -674,6 +681,35 @@ do_apply_wizard() {
 			uci set wireless.ap_5g.mobility_domain="${mobility_domain:-a1b2}"
 			uci set wireless.ap_5g.ft_over_ds='0'
 			uci set wireless.ap_5g.ft_psk_generate_local='1'
+		fi
+
+		uci delete wireless.ap_2g 2>/dev/null || true
+		if [ "$enable_ap_2g" = "1" ]; then
+			local radio_2g=""
+			for s in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)\.band='2g'$/\1/p"); do
+				radio_2g="$s"
+				break
+			done
+			[ -z "$radio_2g" ] && radio_2g="radio0"
+			if [ "$radio_2g" != "$mesh_radio" ] && uci -q get "wireless.${radio_2g}" >/dev/null; then
+				uci set "wireless.${radio_2g}.country=CN"
+				uci set "wireless.${radio_2g}.disabled=0"
+				uci set wireless.ap_2g='wifi-iface'
+				uci set wireless.ap_2g.device="$radio_2g"
+				uci set wireless.ap_2g.network='lan'
+				uci set wireless.ap_2g.mode='ap'
+				uci set wireless.ap_2g.ssid="$ap_ssid"
+				uci set wireless.ap_2g.encryption="$ap_encryption"
+				[ "$ap_encryption" != "none" ] && uci set wireless.ap_2g.key="$ap_key"
+				if [ "$enable_roaming" = "1" ]; then
+					uci set wireless.ap_2g.ieee80211r='1'
+					uci set wireless.ap_2g.ieee80211k='1'
+					uci set wireless.ap_2g.ieee80211v='1'
+					uci set wireless.ap_2g.mobility_domain="${mobility_domain:-a1b2}"
+					uci set wireless.ap_2g.ft_over_ds='0'
+					uci set wireless.ap_2g.ft_psk_generate_local='1'
+				fi
+			fi
 		fi
 	fi
 
