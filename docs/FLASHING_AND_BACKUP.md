@@ -100,10 +100,13 @@ nand write 0x84000000 0x1000000 0x2000000
 
 ---
 
-## 五、后续升级与可选 PLC 固件
+## 五、后续升级、恢复出厂与回滚
 
 - **日常升级 OpenWrt**：直接在 LuCI 后台“系统 → 备份与升级”上传 `*-squashfs-sysupgrade.bin`（或 SSH 执行 `sysupgrade -v`）。
-- **启用 QCA7550 PLC 电力线**：本固件已自带 `open-plc-utils`，因闭源 NVM/PIB 固件无法并入主线 PR，如需使用 PLC 功能，请按作者文档单独安装：
-  - 源码说明：https://github.com/stas2z/openwrt/tree/d01-plc/package/firmware/d01-plc
-  - 发布页面：https://github.com/stas2z/openwrt/releases/tag/d01-plc-v1
+- **物理按键恢复出厂**：通电状态下用卡针按住背部 **Reset 孔 5 秒以上**，待正面指示灯变为**橙灯快闪**后松手。系统会执行 `firstboot -y && reboot` 清空用户 overlay 分区（**不会擦除**固件本体、`0:ART`、U-Boot 或第二槽位），重启后自动重新执行首启初始化：
+  - 管理地址回到 **`http://192.168.31.1`**（恢复默认 DHCP）
+  - Wi-Fi 回到**无密码开放状态**：`MiWiFi-D01-XXXX`（MAC 后 4 位，2.4GHz 与 5GHz 同时开启）
+  - `d01-plc`、`d01-led`、`d01-auto-pair` 自动启用（未配对节点亮**白灯慢闪**并开始自动搜索主节点）
+  - （仅短按 Reset 孔 < 5 秒为重启路由器；正面按键短按触发配对/探测，长按 5 秒重启。）
+- **QCA7550 PLC 电力线**：本仓库定制固件已内置闭源 `mac-release-X.nvm`、`QCA7550_D01.pib` 与 `/etc/init.d/d01-plc` 常驻加载服务，开机自动初始化 QCA7550，无需再手动安装（多台 D01 在 `/etc/config/d01-plc` 或 LuCI「D01 组网 → PLC 电力线」中保持相同 `nmk` 即可）。
 - **回滚原厂系统**：由于 OpenWrt 保留了 `kernel1`/`rootfs1`（第二槽位），可通过 UART 中断 U-Boot 切换回第二槽位启动，或通过 TFTP 重新刷回备份的原厂镜像。

@@ -14,6 +14,8 @@
 - **DNS 与代理**：默认包含 **SmartDNS** 与 **PassWall 轻量框架**（含 `shadowsocks-libev-client` 与 `chinadns-ng`，已关闭 `geoview` 与大体积内核），控制体积安全落在 32 MiB 以内
 - **PLC 电力线**：已内置 `mac-release-X.nvm`、`QCA7550_D01.pib`、`open-plc-utils-{plchost,modpib,plctool}` 及 `/etc/init.d/d01-plc` 常驻加载服务（私有仓库自用，开机自动初始化 QCA7550）
 - **D01 组网定制 Web 界面**：原生 LuCI JS 模块（零额外依赖、适配 Argon 主题），菜单 **「D01 组网」** 包含 **状态总览**（`batctl`/`plctool` 实时看板）、**Mesh 哑 AP 向导**（默认按副节点无有线回程设计、防环校验、口令导入导出与一键回滚）及 **PLC 电力线** 管理页
+- **指示灯与按键优化**：内置 `d01-led` WS2812B 全彩状态灯服务（蓝=正常、紫=弱回程、红=离线、白慢闪=未配对搜索、绿快闪=配对窗口、绿常亮=配对成功、橙快闪=重启/重置）及 `wps`/`reset` 双按键热插拔脚本（正面按键短按配对、长按 5s 重启；Reset 孔短按重启、长按 5s 恢复出厂）
+- **首启/重置默认体验**：恢复出厂后默认回到 `192.168.31.1` 并开启无密码开放 Wi-Fi（`MiWiFi-D01-XXXX`），与原厂一致
 
 ## 关于 32 MiB 分区上限（重要）
 
@@ -46,10 +48,15 @@ D01 的 `rootfs0`（`ubi`）分区硬上限为 **32 MiB（32768 KiB）**，内�
 │   ├── d01-base.config              # 基线硬件与功能配置（含 batman-adv / open-plc-utils）
 │   └── d01-extra.config             # SmartDNS + PassWall 轻量增强片段（已关闭 geoview）
 ├── files/
+│   ├── etc/config/d01-led           # WS2812B 指示灯配置（亮度/色彩顺序/夜间关灯/弱回程阈值）
 │   ├── etc/config/d01-plc           # QCA7550 PLC 服务配置（含 NMK 密钥）
+│   ├── etc/init.d/d01-auto-pair     # 未配对节点自动加入探测服务
+│   ├── etc/init.d/d01-led           # WS2812B 指示灯状态守护服务
 │   ├── etc/init.d/d01-plc           # QCA7550 procd 常驻加载脚本（plchost）
-│   ├── etc/uci-defaults/99-d01-custom # 首启初始化脚本（含默认启用 d01-plc）
-│   └── lib/firmware/plc/7500/       # 内置原厂闭源 PLC 固件（NVM / PIB）
+│   ├── etc/rc.button/{wps,reset}    # 正面按键与 Reset 复位孔热插拔脚本
+│   ├── etc/uci-defaults/99-d01-custom # 首启初始化（默认 IP、开放 Wi-Fi、启用服务）
+│   ├── lib/firmware/plc/7500/       # 内置原厂闭源 PLC 固件（NVM / PIB）
+│   └── usr/bin/{d01-auto-pair,d01-led-ctl} # 自动配对客户端与 RGB 指示灯控制器
 ├── scripts/
 │   ├── apply-pr.sh                  # 应用 openwrt/openwrt#27704
 │   └── feeds-custom.sh              # 注入第三方 feeds
