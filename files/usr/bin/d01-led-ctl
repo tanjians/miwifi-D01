@@ -1,0 +1,367 @@
+#!/bin/sh
+# WS2812B RGB status LED controller for Xiaomi MiWiFi Mesh D01.
+# Maps D01 Mesh/PLC/pairing/boot/reset states to stock-aligned colors:
+#   - booting / upgrading / resetting / rebooting : orange blink-fast
+#   - pairing window open (master)                : green  blink-fast
+#   - auto-pair searching (unpaired satellite)    : white  blink-slow
+#   - pair success feedback (3s)                  : green  solid
+#   - offline / no uplink & no mesh neighbors     : red    solid
+#   - weak backhaul (no wired & low throughput)   : purple solid
+#   - normal healthy (main & satellite unified)   : blue   solid
+#   - night off (d01-led.settings.enabled=0)      : off
+
+RUN_DIR="${D01_LED_RUN_DIR:-/var/run/d01-led}"
+OVERRIDE_FILE="$RUN_DIR/override"
+PAIR_STATE_FILE="${D01_PAIR_STATE_FILE:-/var/run/d01-pair/state.json}"
+PAIRED_FLAG="${D01_PAIRED_FLAG:-/etc/d01-paired}"
+LED_BASE="${D01_LED_BASE:-/sys/class/leds}"
+
+find_led_path() {
+	if [ -n "${D01_LED_PATH:-}" ] && [ -d "$D01_LED_PATH" ]; then
+		echo "$D01_LED_PATH"
+		return 0
+	fi
+	for p in "$LED_BASE/rgb:status" "$LED_BASE/"*:rgb:status "$LED_BASE/"*ws2812* "$LED_BASE/"*:status; do
+		if [ -d "$p" ]; then
+			echo "$p"
+			return 0
+		fi
+	done
+	return 1
+}
+
+get_cfg() {
+	local key="$1"
+	local def="$2"
+	local val=""
+	if command -v uci >/dev/null 2>&1; then
+		val=$(uci -q get "d01-led.settings.${key}" 2>/dev/null || true)
+	fi
+	echo "${val:-$def}"
+}
+
+color_to_rgb() {
+	local color="$1"
+	local order="$2"
+	local r=0 g=0 b=0
+	case "$color" in
+		blue)   r=0;   g=110; b=255 ;;
+		purple) r=180; g=0;   b=255 ;;
+		green)  r=0;   g=255; b=40  ;;
+		white)  r=255; g=255; b=255 ;;
+		orange) r=255; g=100; b=0   ;;
+		red)    r=255; g=0;   b=0   ;;
+		off|*)  r=0;   g=0;   b=0   ;;
+	esac
+	if [ "$order" = "grb" ]; then
+		echo "$g $r $b"
+	else
+		echo "$r $g $b"
+	fi
+}
+
+apply_hw_rgb() {
+	local led_path="$1"
+	local color="$2"
+	local bright="$3"
+	local order="$4"
+	local rgb
+
+	[ -d "$led_path" ] || return 1
+	rgb=$(color_to_rgb "$color" "$order")
+
+	if [ -w "$led_path/trigger" ]; then
+		echo "none" > "$led_path/trigger" 2>/dev/null || true
+	fi
+
+	if [ "$color" = "off" ]; then
+		[ -w "$led_path/brightness" ] && echo "0" > "$led_path/brightness" 2>/dev/null || true
+		[ -w "$led_path/multi_intensity" ] && echo "0 0 0" > "$led_path/multi_intensity" 2>/dev/null || true
+		return 0
+	fi
+
+	if [ -w "$led_path/multi_intensity" ]; then
+		echo "$rgb" > "$led_path/multi_intensity" 2>/dev/null || true
+	fi
+	if [ -w "$led_path/brightness" ]; then
+		echo "$bright" > "$led_path/brightness" 2>/dev/null || true
+	fi
+	return 0
+}
+
+is_pair_window_open() {
+	[ -f "$PAIR_STATE_FILE" ] || return 1
+	local now expires_at
+	now=$(date +%s)
+	expires_at=$(sed -n 's/.*"expires_at"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$PAIR_STATE_FILE" | head -n 1)
+	[ -n "$expires_at" ] && [ "$now" -lt "$expires_at" ]
+}
+
+check_override() {
+	[ -f "$OVERRIDE_FILE" ] || return 1
+	local now until state
+	now=$(date +%s)
+	read -r state until < "$OVERRIDE_FILE" 2>/dev/null || return 1
+	if [ -n "$state" ] && [ -n "$until" ] && [ "$now" -lt "$until" ]; then
+		echo "$state"
+		return 0
+	fi
+	rm -f "$OVERRIDE_FILE"
+	return 1
+}
+
+state_to_spec() {
+	case "$1" in
+		resetting|rebooting|upgrading|booting) echo "orange blink-fast" ;;
+		pair_window) echo "green blink-fast" ;;
+		pair_ok)     echo "green solid" ;;
+		searching)   echo "white blink-slow" ;;
+		offline)     echo "red solid" ;;
+		weak)        echo "purple solid" ;;
+		off)         echo "off solid" ;;
+		normal|*)    echo "blue solid" ;;
+	esac
+}
+
+get_bat_max_mbps() {
+	local out max_mbps=0
+	command -v batctl >/dev/null 2>&1 || { echo "-1"; return 0; }
+	out=$(batctl n 2>/dev/null || true)
+	[ -z "$out" ] && { echo "0"; return 0; }
+	max_mbps=$(echo "$out" | awk '
+		NR <= 2 { next }
+		NF >= 4 {
+			# BATMAN_V prints throughput in parentheses, e.g. "(1000.0)" or "( 24.5)"
+			s = $0
+			if (match(s, /\([[:space:]]*[0-9]+(\.[0-9]+)?\)/)) {
+				v = substr(s, RSTART + 1, RLENGTH - 2)
+				gsub(/[[:space:]]/, "", v)
+				iv = int(v + 0.5)
+				if (iv > max) max = iv
+			} else if ($1 != "" && $2 != "") {
+				# Legacy format fallback: neighbor exists
+				if (100 > max) max = 100
+			}
+		}
+		END { print max + 0 }
+	')
+	echo "${max_mbps:-0}"
+}
+
+has_wired_backhaul() {
+	local dev
+	command -v uci >/dev/null 2>&1 || return 1
+	[ "$(uci -q get network.mesh_wired.proto 2>/dev/null)" = "batadv_hardif" ] || return 1
+	dev=$(uci -q get network.mesh_wired.device 2>/dev/null)
+	[ -n "$dev" ] || return 1
+	if [ -r "/sys/class/net/$dev/carrier" ]; then
+		[ "$(cat "/sys/class/net/$dev/carrier" 2>/dev/null)" = "1" ] && return 0
+		return 1
+	fi
+	return 0
+}
+
+has_uplink_route() {
+	if [ -n "${D01_LED_MOCK_UPLINK:-}" ]; then
+		[ "$D01_LED_MOCK_UPLINK" = "1" ] && return 0 || return 1
+	fi
+	local gw
+	gw=$(ip route show default 2>/dev/null | awk '/default/ {print $3; exit}')
+	[ -n "$gw" ]
+}
+
+eval_state() {
+	local ov enabled bat_proto weak_thr mbps
+
+	# 1. Explicit temporary override (reset/reboot/pair_ok)
+	if ov=$(check_override); then
+		echo "$ov"
+		return 0
+	fi
+
+	# 2. Night-off / disabled
+	enabled=$(get_cfg enabled 1)
+	if [ "$enabled" = "0" ] || [ "$enabled" = "false" ]; then
+		echo "off"
+		return 0
+	fi
+
+	# 3. Master pairing window open
+	if is_pair_window_open; then
+		echo "pair_window"
+		return 0
+	fi
+
+	# 4. Check whether bat0 mesh is configured
+	bat_proto=""
+	if command -v uci >/dev/null 2>&1; then
+		bat_proto=$(uci -q get network.bat0.proto 2>/dev/null || true)
+	fi
+	if [ -n "${D01_LED_MOCK_BAT_PROTO:-}" ]; then
+		bat_proto="$D01_LED_MOCK_BAT_PROTO"
+	fi
+
+	if [ "$bat_proto" != "batadv" ]; then
+		# Unpaired satellite auto-searching
+		if [ ! -f "$PAIRED_FLAG" ]; then
+			echo "searching"
+			return 0
+		fi
+		# Standalone mode: check default uplink route
+		if has_uplink_route; then
+			echo "normal"
+		else
+			echo "offline"
+		fi
+		return 0
+	fi
+
+	# 5. Mesh configured: evaluate neighbors & throughput
+	weak_thr=$(get_cfg weak_throughput_mbps 30)
+	if [ -n "${D01_LED_MOCK_MBPS:-}" ]; then
+		mbps="$D01_LED_MOCK_MBPS"
+	else
+		mbps=$(get_bat_max_mbps)
+	fi
+
+	if [ "$mbps" = "-1" ]; then
+		echo "normal"
+		return 0
+	fi
+
+	if [ "$mbps" -le 0 ]; then
+		# Master with no satellites yet may still have healthy upstream link
+		local role=""
+		command -v uci >/dev/null 2>&1 && role=$(uci -q get d01-plc.settings.role 2>/dev/null || true)
+		if [ -n "${D01_LED_MOCK_ROLE:-}" ]; then
+			role="$D01_LED_MOCK_ROLE"
+		fi
+		if [ "$role" = "main" ] && has_uplink_route; then
+			echo "normal"
+		else
+			echo "offline"
+		fi
+		return 0
+	fi
+
+	if has_wired_backhaul; then
+		echo "normal"
+		return 0
+	fi
+
+	if [ "$mbps" -lt "$weak_thr" ]; then
+		echo "weak"
+		return 0
+	fi
+
+	echo "normal"
+}
+
+run_daemon() {
+	local led_path bright order interval state spec color mode last_key=""
+	local i half_on=1
+
+	interval=$(get_cfg poll_interval 5)
+	case "$interval" in ''|*[!0-9]*) interval=5 ;; esac
+	[ "$interval" -lt 1 ] && interval=1
+
+	while :; do
+		led_path=$(find_led_path 2>/dev/null || true)
+		bright=$(get_cfg brightness 64)
+		order=$(get_cfg color_order rgb)
+		state=$(eval_state)
+		spec=$(state_to_spec "$state")
+		color="${spec%% *}"
+		mode="${spec#* }"
+
+		if [ -n "$led_path" ]; then
+			case "$mode" in
+				solid)
+					if [ "$last_key" != "${color}:solid:${bright}:${order}" ]; then
+						apply_hw_rgb "$led_path" "$color" "$bright" "$order"
+						last_key="${color}:solid:${bright}:${order}"
+					fi
+					sleep "$interval"
+					;;
+				blink-fast)
+					last_key=""
+					i=0
+					while [ "$i" -lt "$((interval * 4))" ]; do
+						if [ "$half_on" = "1" ]; then
+							apply_hw_rgb "$led_path" "$color" "$bright" "$order"
+							half_on=0
+						else
+							apply_hw_rgb "$led_path" "off" "0" "$order"
+							half_on=1
+						fi
+						sleep 0.25 2>/dev/null || sleep 1
+						i=$((i + 1))
+						# Break early if state changed via override/pairing
+						if [ "$(eval_state)" != "$state" ]; then
+							break
+						fi
+					done
+					;;
+				blink-slow)
+					last_key=""
+					i=0
+					while [ "$i" -lt "$interval" ]; do
+						if [ "$half_on" = "1" ]; then
+							apply_hw_rgb "$led_path" "$color" "$bright" "$order"
+							half_on=0
+						else
+							apply_hw_rgb "$led_path" "off" "0" "$order"
+							half_on=1
+						fi
+						sleep 1
+						i=$((i + 1))
+						if [ "$(eval_state)" != "$state" ]; then
+							break
+						fi
+					done
+					;;
+			esac
+		else
+			sleep "$interval"
+		fi
+	done
+}
+
+case "${1:-eval}" in
+	eval)
+		s=$(eval_state)
+		spec=$(state_to_spec "$s")
+		echo "$s $spec"
+		;;
+	set)
+		led_path=$(find_led_path 2>/dev/null) || { echo "no LED device found" >&2; exit 1; }
+		bright=$(get_cfg brightness 64)
+		order=$(get_cfg color_order rgb)
+		apply_hw_rgb "$led_path" "${2:-off}" "$bright" "$order"
+		;;
+	override)
+		mkdir -p -m 700 "$RUN_DIR" || exit 1
+		state="${2:-pair_ok}"
+		secs="${3:-3}"
+		case "$secs" in ''|*[!0-9]*) secs=3 ;; esac
+		now=$(date +%s)
+		until=$((now + secs))
+		printf '%s %s\n' "$state" "$until" > "${OVERRIDE_FILE}.tmp" && mv -f "${OVERRIDE_FILE}.tmp" "$OVERRIDE_FILE"
+		# Immediately push color for crisp visual feedback
+		led_path=$(find_led_path 2>/dev/null || true)
+		if [ -n "$led_path" ]; then
+			spec=$(state_to_spec "$state")
+			apply_hw_rgb "$led_path" "${spec%% *}" "$(get_cfg brightness 64)" "$(get_cfg color_order rgb)" || true
+		fi
+		;;
+	clear-override)
+		rm -f "$OVERRIDE_FILE"
+		;;
+	daemon)
+		run_daemon
+		;;
+	*)
+		echo "Usage: $0 {eval|set <color>|override <state> [seconds]|clear-override|daemon}" >&2
+		exit 1
+		;;
+esac

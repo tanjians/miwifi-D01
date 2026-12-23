@@ -21,9 +21,41 @@ uci commit network
 uci set firewall.@defaults[0].flow_offloading='1'
 uci commit firewall
 
-# 4. 无线国家码设置为 CN（默认不强制开启密码未设的 Wi-Fi，保留安全默认值）
+# 4. 无线国家码设置为 CN，并恢复默认“无密码开放 Wi-Fi”（与原厂重置后一致）
+DEFAULT_MAC=""
+if [ -r /lib/functions/system.sh ]; then
+  . /lib/functions/system.sh
+  DEFAULT_MAC=$(mtd_get_mac_binary "0:ART" 0x12 2>/dev/null || true)
+fi
+if [ -z "$DEFAULT_MAC" ] && [ -r /sys/class/net/br-lan/address ]; then
+  DEFAULT_MAC=$(cat /sys/class/net/br-lan/address 2>/dev/null || true)
+fi
+DEFAULT_SUFFIX=$(echo "$DEFAULT_MAC" | tr -d ':' | tr 'a-f' 'A-F' | tail -c 5)
+if [ -n "$DEFAULT_SUFFIX" ]; then
+  DEFAULT_SSID="MiWiFi-D01-${DEFAULT_SUFFIX}"
+else
+  DEFAULT_SSID="MiWiFi-D01"
+fi
+
 for radio in $(uci show wireless | grep "=wifi-device" | cut -d'.' -f2 | cut -d'=' -f1); do
   uci set "wireless.${radio}.country=CN"
+  uci set "wireless.${radio}.disabled=0"
+  if uci -q get "wireless.default_${radio}" >/dev/null; then
+    uci set "wireless.default_${radio}.network=lan"
+    uci set "wireless.default_${radio}.mode=ap"
+    uci set "wireless.default_${radio}.ssid=${DEFAULT_SSID}"
+    uci set "wireless.default_${radio}.encryption=none"
+    uci delete "wireless.default_${radio}.key" 2>/dev/null || true
+    uci set "wireless.default_${radio}.disabled=0"
+  else
+    uci set "wireless.default_${radio}=wifi-iface"
+    uci set "wireless.default_${radio}.device=${radio}"
+    uci set "wireless.default_${radio}.network=lan"
+    uci set "wireless.default_${radio}.mode=ap"
+    uci set "wireless.default_${radio}.ssid=${DEFAULT_SSID}"
+    uci set "wireless.default_${radio}.encryption=none"
+    uci set "wireless.default_${radio}.disabled=0"
+  fi
 done
 uci commit wireless
 
@@ -32,7 +64,12 @@ if [ -x /etc/init.d/d01-plc ]; then
   /etc/init.d/d01-plc enable
 fi
 
-# 6. 默认启用未配对节点自动加入探测（已配对或已配置 bat0 时自动退出，零开销）
+# 6. 默认启用 WS2812B 指示灯状态服务
+if [ -x /etc/init.d/d01-led ]; then
+  /etc/init.d/d01-led enable
+fi
+
+# 7. 默认启用未配对节点自动加入探测（已配对或已配置 bat0 时自动退出，零开销）
 if [ -x /etc/init.d/d01-auto-pair ]; then
   /etc/init.d/d01-auto-pair enable
 fi

@@ -1,0 +1,53 @@
+#!/bin/sh
+# Reset pinhole handler for Xiaomi MiWiFi Mesh D01 (gpio39, KEY_RESTART).
+# - Short press (< 5s): Reboot router
+# - Long press (>= 5s): Factory reset (clear overlay via firstboot -y && reboot)
+#   LED switches to orange fast-blink at 5s while held to signal release.
+
+[ "${ACTION:-}" = "released" ] || [ "${ACTION:-}" = "pressed" ] || exit 0
+
+HOLD_PID_FILE="/var/run/d01-reset-hold.pid"
+LED_CTL="/usr/bin/d01-led-ctl"
+
+log_msg() {
+	logger -t d01-button-reset "$1" 2>/dev/null || true
+}
+
+cancel_hold_watcher() {
+	if [ -f "$HOLD_PID_FILE" ]; then
+		local pid
+		pid=$(cat "$HOLD_PID_FILE" 2>/dev/null)
+		[ -n "$pid" ] && kill "$pid" 2>/dev/null || true
+		rm -f "$HOLD_PID_FILE"
+	fi
+}
+
+if [ "$ACTION" = "pressed" ]; then
+	cancel_hold_watcher
+	(
+		sleep 5
+		[ -x "$LED_CTL" ] && "$LED_CTL" override resetting 60 >/dev/null 2>&1 || true
+	) &
+	echo "$!" > "$HOLD_PID_FILE"
+	exit 0
+fi
+
+# ACTION == released
+cancel_hold_watcher
+SEEN_SEC="${SEEN:-0}"
+case "$SEEN_SEC" in ''|*[!0-9]*) SEEN_SEC=0 ;; esac
+
+if [ "$SEEN_SEC" -ge 5 ]; then
+	log_msg "reset button held ${SEEN_SEC}s -> factory reset (firstboot)"
+	[ -x "$LED_CTL" ] && "$LED_CTL" override resetting 60 >/dev/null 2>&1 || true
+	firstboot -y
+	sync
+	reboot
+	exit 0
+fi
+
+log_msg "reset button short press (${SEEN_SEC}s) -> rebooting"
+[ -x "$LED_CTL" ] && "$LED_CTL" override rebooting 30 >/dev/null 2>&1 || true
+sync
+reboot
+exit 0

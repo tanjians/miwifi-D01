@@ -255,6 +255,7 @@ apply_joined_profile() {
 	# Mark paired so we never poll again unless explicitly reset
 	printf '%s paired_from=%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$base_url" > "$PAIRED_FLAG"
 	log_msg "successfully paired as ${node_name} from ${base_url}"
+	[ -x /usr/bin/d01-led-ctl ] && /usr/bin/d01-led-ctl override pair_ok 3 >/dev/null 2>&1 || true
 
 	if [ "${D01_PAIR_SKIP_RELOAD:-0}" != "1" ]; then
 		(

@@ -1,0 +1,10 @@
+config d01-led 'settings'
+	option enabled '1'
+	# 默认适中亮度（1-255）；WS2812B 满亮 255 较刺眼，建议 48-96
+	option brightness '64'
+	# 色彩通道顺序：rgb 或 grb（若实机颜色红绿互换请改为 grb）
+	option color_order 'rgb'
+	# 状态轮询周期（秒）
+	option poll_interval '5'
+	# 弱回程判定阈值（Mbit/s）：无有线回程且最高吞吐低于该值时亮紫灯
+	option weak_throughput_mbps '30'
