@@ -949,9 +949,11 @@ start_pair_wifi() {
 	if command -v ubus >/dev/null 2>&1; then
 		ubus call network reload >/dev/null 2>&1 || true
 	fi
-	[ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
-	[ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
 	command -v wifi >/dev/null 2>&1 && wifi reload "$r" >/dev/null 2>&1 || true
+	[ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+	# Use restart so dnsmasq binds to the newly created d01pair interface;
+	# in Dumb AP mode dhcp.lan.ignore='1' prevents DHCP replies on br-lan.
+	[ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 }
 
 stop_pair_wifi() {

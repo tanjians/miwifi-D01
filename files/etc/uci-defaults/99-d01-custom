@@ -31,7 +31,7 @@ if [ -z "$CUR_ZONENAME" ] || [ "$CUR_ZONENAME" = "UTC" ]; then
   uci set system.@system[0].zonename='Asia/Shanghai'
   SYSTEM_CHANGED=1
 fi
-if [ -z "$CUR_TIMEZONE" ] || [ "$CUR_TIMEZONE" = "UTC" ]; then
+if [ -z "$CUR_TIMEZONE" ] || [ "$CUR_TIMEZONE" = "UTC" ] || [ "$CUR_TIMEZONE" = "GMT0" ]; then
   uci set system.@system[0].timezone='CST-8'
   SYSTEM_CHANGED=1
 fi
@@ -48,9 +48,10 @@ fi
 # 2. LAN 管理地址（仅在未配置 Mesh 且仍为静态默认/空地址时设为 DEFAULT_LAN_IP）
 CUR_LAN_PROTO=$(uci -q get network.lan.proto 2>/dev/null || true)
 CUR_LAN_IP=$(uci -q get network.lan.ipaddr 2>/dev/null || true)
+CUR_LAN_IP_BASE="${CUR_LAN_IP%%/*}"
 if [ "$IS_CONFIGURED_MESH" -eq 0 ]; then
   if [ -z "$CUR_LAN_PROTO" ] || [ "$CUR_LAN_PROTO" = "static" ]; then
-    if [ -z "$CUR_LAN_IP" ] || [ "$CUR_LAN_IP" = "192.168.1.1" ]; then
+    if [ -z "$CUR_LAN_IP_BASE" ] || [ "$CUR_LAN_IP_BASE" = "192.168.1.1" ]; then
       uci set network.lan.ipaddr="${DEFAULT_LAN_IP}"
       uci set network.lan.netmask='255.255.255.0'
       uci commit network

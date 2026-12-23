@@ -221,14 +221,13 @@ cat > /etc/config/system <<'UCI'
 config system
 	option hostname 'OpenWrt'
 	option zonename 'UTC'
-	option timezone 'UTC'
+	option timezone 'GMT0'
 UCI
 cat > /etc/config/network <<'UCI'
 config interface 'lan'
 	option device 'br-lan'
 	option proto 'static'
-	option ipaddr '192.168.1.1'
-	option netmask '255.255.255.0'
+	option ipaddr '192.168.1.1/24'
 UCI
 cat > /etc/config/wireless <<'UCI'
 config wifi-device 'radio0'
