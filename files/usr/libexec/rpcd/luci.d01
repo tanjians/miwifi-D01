@@ -70,11 +70,20 @@ is_plc_running() {
 get_plc_tool_output() {
 	local iface="$1"
 	local master_if="$iface"
+	local out=""
 	if [ -e "/sys/class/net/$iface/master" ]; then
 		master_if=$(basename "$(readlink "/sys/class/net/$iface/master")")
 	fi
 	if command -v plctool >/dev/null 2>&1; then
-		plctool -i "$master_if" -I 2>&1
+		# Query plc0 directly first; bat0/br-lan may drop raw HomePlugAV frames
+		out=$(plctool -i "$iface" -I 2>&1)
+		if echo "$out" | grep -q "PIB " ; then
+			echo "$out"
+		elif [ "$master_if" != "$iface" ]; then
+			plctool -i "$master_if" -I 2>&1
+		else
+			echo "$out"
+		fi
 	else
 		echo "plctool not installed"
 	fi
@@ -179,7 +188,10 @@ do_status() {
 		if [ -e "/sys/class/net/$plc_master/master" ]; then
 			plc_master=$(basename "$(readlink "/sys/class/net/$plc_master/master")")
 		fi
-		plc_m_out=$(plctool -i "$plc_master" -m 2>/dev/null || true)
+		plc_m_out=$(plctool -i "$plc_iface" -m 2>/dev/null || true)
+		if [ -z "$plc_m_out" ] && [ "$plc_master" != "$plc_iface" ]; then
+			plc_m_out=$(plctool -i "$plc_master" -m 2>/dev/null || true)
+		fi
 		if [ -n "$plc_m_out" ]; then
 			plc_tx_rate=$(echo "$plc_m_out" | awk 'BEGIN{IGNORECASE=1} /tx/ && /[0-9]+(\.[0-9]+)?[[:space:]]*(mbps|mbit)/ { if (match($0, /[0-9]+(\.[0-9]+)?/)) { print substr($0, RSTART, RLENGTH); exit } }')
 			plc_rx_rate=$(echo "$plc_m_out" | awk 'BEGIN{IGNORECASE=1} /rx/ && /[0-9]+(\.[0-9]+)?[[:space:]]*(mbps|mbit)/ { if (match($0, /[0-9]+(\.[0-9]+)?/)) { print substr($0, RSTART, RLENGTH); exit } }')
