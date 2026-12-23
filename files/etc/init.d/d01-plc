@@ -31,10 +31,8 @@ start_service() {
 		. /lib/functions/system.sh
 		mac=$(mtd_get_mac_binary "0:ART" 0x12)
 	fi
-	# 当 plc0 加入桥接或 bat0 后，芯片原始帧需在 master 接口上监听
-	if [ -e "/sys/class/net/$interface/master" ]; then
-		interface=$(basename "$(readlink "/sys/class/net/$interface/master")")
-	fi
+	# QCA7550 原始帧（HomePlugAV / 固件加载请求）需直接在物理接口 plc0 上监听，
+	# 监听在 bat0 上会导致冷启动时收不到 00:B0:52:00:00:01 引导请求，芯片无法加载固件。
 
 	case "$mac" in
 		''|00:00:00:00:00:00|ff:ff:ff:ff:ff:ff)
