@@ -83,7 +83,7 @@ jobs:
                    custom-files/www/cgi-bin/d01-pair
 
           LAN_IP="${{ inputs.lan_ip || '192.168.31.1' }}"
-          sed -i "s|192.168.31.1|${LAN_IP}|g" custom-files/etc/uci-defaults/99-d01-custom
+          sed -i "s|^DEFAULT_LAN_IP=.*|DEFAULT_LAN_IP=\"${LAN_IP}\"|" custom-files/etc/uci-defaults/99-d01-custom
 
       - name: Repack firmware image
         run: |

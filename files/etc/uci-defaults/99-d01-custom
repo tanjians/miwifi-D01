@@ -1,27 +1,80 @@
 #!/bin/sh
-# Xiaomi MiWiFi Mesh D01 首启初始化配置（仅首次启动执行）
+# Xiaomi MiWiFi Mesh D01 首启初始化配置
+# 说明：
+# - 全新刷机 / 恢复出厂设置 (firstboot) / sysupgrade -n：执行完整默认初始化。
+# - sysupgrade 保留配置升级：新固件仍会执行 uci-defaults，因此按字段幂等保护，
+#   避免覆盖已有 LAN IP、DHCP 客户端模式、主机名、Wi-Fi、Flow Offloading 或禁用状态。
 
-# 1. 基础系统设置：主机名、时区、NTP、中文界面
-uci set system.@system[0].hostname='MiWiFi-D01'
-uci set system.@system[0].zonename='Asia/Shanghai'
-uci set system.@system[0].timezone='CST-8'
-uci commit system
+DEFAULT_LAN_IP="192.168.31.1"
 
-if uci -q get luci.main >/dev/null; then
-  uci set luci.main.lang='zh_cn'
-  uci commit luci
+# 判断是否已完成 Mesh 配置或已配对（兼容尚无标记文件的旧版本固件）
+IS_CONFIGURED_MESH=0
+if [ -f /etc/d01-paired ]; then
+  IS_CONFIGURED_MESH=1
+elif [ "$(uci -q get network.bat0.proto 2>/dev/null)" = "batadv" ]; then
+  IS_CONFIGURED_MESH=1
+elif [ -n "$(uci -q get d01-plc.settings.role 2>/dev/null)" ]; then
+  IS_CONFIGURED_MESH=1
 fi
 
-# 2. LAN 管理地址（默认与小米原厂一致：192.168.31.1）
-uci set network.lan.ipaddr='192.168.31.1'
-uci set network.lan.netmask='255.255.255.0'
-uci commit network
+# 1. 基础系统设置：主机名、时区、中文界面（仅在为空或 OpenWrt 默认值时写入）
+CUR_HOSTNAME=$(uci -q get system.@system[0].hostname 2>/dev/null || true)
+CUR_ZONENAME=$(uci -q get system.@system[0].zonename 2>/dev/null || true)
+CUR_TIMEZONE=$(uci -q get system.@system[0].timezone 2>/dev/null || true)
+SYSTEM_CHANGED=0
 
-# 3. 启用软件流量卸载（Flow Offloading），提升 IPQ4019 转发性能
-uci set firewall.@defaults[0].flow_offloading='1'
-uci commit firewall
+if [ "$IS_CONFIGURED_MESH" -eq 0 ] && { [ -z "$CUR_HOSTNAME" ] || [ "$CUR_HOSTNAME" = "OpenWrt" ]; }; then
+  uci set system.@system[0].hostname='MiWiFi-D01'
+  SYSTEM_CHANGED=1
+fi
+if [ -z "$CUR_ZONENAME" ] || [ "$CUR_ZONENAME" = "UTC" ]; then
+  uci set system.@system[0].zonename='Asia/Shanghai'
+  SYSTEM_CHANGED=1
+fi
+if [ -z "$CUR_TIMEZONE" ] || [ "$CUR_TIMEZONE" = "UTC" ]; then
+  uci set system.@system[0].timezone='CST-8'
+  SYSTEM_CHANGED=1
+fi
+[ "$SYSTEM_CHANGED" -eq 1 ] && uci commit system
 
-# 4. 无线国家码设置为 CN，并恢复默认“无密码开放 Wi-Fi”（与原厂重置后一致）
+if uci -q get luci.main >/dev/null 2>&1; then
+  CUR_LANG=$(uci -q get luci.main.lang 2>/dev/null || true)
+  if [ -z "$CUR_LANG" ] || [ "$CUR_LANG" = "auto" ]; then
+    uci set luci.main.lang='zh_cn'
+    uci commit luci
+  fi
+fi
+
+# 2. LAN 管理地址（仅在未配置 Mesh 且仍为静态默认/空地址时设为 DEFAULT_LAN_IP）
+CUR_LAN_PROTO=$(uci -q get network.lan.proto 2>/dev/null || true)
+CUR_LAN_IP=$(uci -q get network.lan.ipaddr 2>/dev/null || true)
+if [ "$IS_CONFIGURED_MESH" -eq 0 ]; then
+  if [ -z "$CUR_LAN_PROTO" ] || [ "$CUR_LAN_PROTO" = "static" ]; then
+    if [ -z "$CUR_LAN_IP" ] || [ "$CUR_LAN_IP" = "192.168.1.1" ]; then
+      uci set network.lan.ipaddr="${DEFAULT_LAN_IP}"
+      uci set network.lan.netmask='255.255.255.0'
+      uci commit network
+    fi
+  fi
+fi
+
+# 3. 启用软件流量卸载（Flow Offloading），提升 IPQ4019 转发性能（仅在未设置时启用）
+if uci -q get firewall.@defaults[0] >/dev/null 2>&1; then
+  CUR_FLOW=$(uci -q get firewall.@defaults[0].flow_offloading 2>/dev/null || true)
+  if [ -z "$CUR_FLOW" ]; then
+    uci set firewall.@defaults[0].flow_offloading='1'
+    uci commit firewall
+  fi
+fi
+
+# 4. 无线国家码设置为 CN；仅在未配置 Mesh/向导 AP 且仍为默认/空无线时恢复开放 Wi-Fi
+HAS_CUSTOM_WIFI=0
+if uci -q get wireless.ap_5g >/dev/null 2>&1 \
+  || uci -q get wireless.ap_2g >/dev/null 2>&1 \
+  || uci -q get wireless.mesh_5g >/dev/null 2>&1; then
+  HAS_CUSTOM_WIFI=1
+fi
+
 DEFAULT_MAC=""
 if [ -r /lib/functions/system.sh ]; then
   . /lib/functions/system.sh
@@ -37,17 +90,34 @@ else
   DEFAULT_SSID="MiWiFi-D01"
 fi
 
-for radio in $(uci show wireless | grep "=wifi-device" | cut -d'.' -f2 | cut -d'=' -f1); do
-  uci set "wireless.${radio}.country=CN"
-  uci set "wireless.${radio}.disabled=0"
-  if uci -q get "wireless.default_${radio}" >/dev/null; then
-    uci set "wireless.default_${radio}.network=lan"
-    uci set "wireless.default_${radio}.mode=ap"
-    uci set "wireless.default_${radio}.ssid=${DEFAULT_SSID}"
-    uci set "wireless.default_${radio}.encryption=none"
-    uci delete "wireless.default_${radio}.key" 2>/dev/null || true
-    uci set "wireless.default_${radio}.disabled=0"
+WIRELESS_CHANGED=0
+for radio in $(uci -q show wireless | grep "=wifi-device" | cut -d'.' -f2 | cut -d'=' -f1); do
+  CUR_COUNTRY=$(uci -q get "wireless.${radio}.country" 2>/dev/null || true)
+  if [ -z "$CUR_COUNTRY" ]; then
+    uci set "wireless.${radio}.country=CN"
+    WIRELESS_CHANGED=1
+  fi
+
+  if [ "$IS_CONFIGURED_MESH" -eq 1 ] || [ "$HAS_CUSTOM_WIFI" -eq 1 ]; then
+    continue
+  fi
+
+  if uci -q get "wireless.default_${radio}" >/dev/null 2>&1; then
+    CUR_SSID=$(uci -q get "wireless.default_${radio}.ssid" 2>/dev/null || true)
+    CUR_ENC=$(uci -q get "wireless.default_${radio}.encryption" 2>/dev/null || true)
+    if { [ -z "$CUR_SSID" ] || [ "$CUR_SSID" = "OpenWrt" ]; } \
+      && { [ -z "$CUR_ENC" ] || [ "$CUR_ENC" = "none" ]; }; then
+      uci set "wireless.${radio}.disabled=0"
+      uci set "wireless.default_${radio}.network=lan"
+      uci set "wireless.default_${radio}.mode=ap"
+      uci set "wireless.default_${radio}.ssid=${DEFAULT_SSID}"
+      uci set "wireless.default_${radio}.encryption=none"
+      uci delete "wireless.default_${radio}.key" 2>/dev/null || true
+      uci set "wireless.default_${radio}.disabled=0"
+      WIRELESS_CHANGED=1
+    fi
   else
+    uci set "wireless.${radio}.disabled=0"
     uci set "wireless.default_${radio}=wifi-iface"
     uci set "wireless.default_${radio}.device=${radio}"
     uci set "wireless.default_${radio}.network=lan"
@@ -55,21 +125,22 @@ for radio in $(uci show wireless | grep "=wifi-device" | cut -d'.' -f2 | cut -d'
     uci set "wireless.default_${radio}.ssid=${DEFAULT_SSID}"
     uci set "wireless.default_${radio}.encryption=none"
     uci set "wireless.default_${radio}.disabled=0"
+    WIRELESS_CHANGED=1
   fi
 done
-uci commit wireless
+[ "$WIRELESS_CHANGED" -eq 1 ] && uci commit wireless
 
-# 5. 默认启用内置的 d01-plc 服务（开机自动为 QCA7550 下发 NVM/PIB 固件）
-if [ -x /etc/init.d/d01-plc ]; then
+# 5. 默认启用内置的 d01-plc 服务（尊重用户手动设置 enabled='0'）
+if [ -x /etc/init.d/d01-plc ] && [ "$(uci -q get d01-plc.settings.enabled 2>/dev/null || true)" != "0" ]; then
   /etc/init.d/d01-plc enable
 fi
 
-# 6. 默认启用 WS2812B 指示灯状态服务
-if [ -x /etc/init.d/d01-led ]; then
+# 6. 默认启用 WS2812B 指示灯状态服务（尊重用户手动设置 enabled='0'）
+if [ -x /etc/init.d/d01-led ] && [ "$(uci -q get d01-led.settings.enabled 2>/dev/null || true)" != "0" ]; then
   /etc/init.d/d01-led enable
 fi
 
-# 7. 默认启用未配对节点自动加入探测（已配对或已配置 bat0 时自动退出，零开销）
+# 7. 默认启用未配对节点自动加入探测（已配对或已配置 bat0 时启动即退出，零开销）
 if [ -x /etc/init.d/d01-auto-pair ]; then
   /etc/init.d/d01-auto-pair enable
 fi

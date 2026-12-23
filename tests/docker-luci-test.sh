@@ -25,6 +25,7 @@ docker run -d --name "${CONTAINER_NAME}" \
   -v "${REPO_ROOT}/files/usr:/tmp/repo_usr:ro" \
   -v "${REPO_ROOT}/files/www:/tmp/repo_www:ro" \
   -v "${REPO_ROOT}/files/etc/config/d01-plc:/tmp/repo_d01_plc:ro" \
+  -v "${REPO_ROOT}/files/etc/uci-defaults/99-d01-custom:/tmp/repo_99_d01_custom:ro" \
   "${IMAGE}" sleep 300 >/dev/null
 
 echo "=== 注入 D01 Web 文件与模拟环境 ==="
@@ -213,6 +214,147 @@ D01_PAIR_ONCE=1 D01_PAIR_SKIP_RELOAD=1 D01_PAIR_TARGETS="http://127.0.0.1" /usr/
 [ "$(uci -q get wireless.mesh_5g.mesh_fwding)" = "0" ]
 uci -q get system.@system[0].hostname | grep -q '^D01-'
 echo "[PASS] d01-auto-pair configured satellite (dhcp client, no mesh_wired, unique hostname, paired flag)"
+
+# 10. 验证 99-d01-custom 在出厂 / 主节点升级 / 副节点升级 / 普通路由已改配置 四种场景下的幂等行为
+# 10a. 全新出厂态
+cat > /etc/config/system <<'UCI'
+config system
+	option hostname 'OpenWrt'
+	option zonename 'UTC'
+	option timezone 'UTC'
+UCI
+cat > /etc/config/network <<'UCI'
+config interface 'lan'
+	option device 'br-lan'
+	option proto 'static'
+	option ipaddr '192.168.1.1'
+	option netmask '255.255.255.0'
+UCI
+cat > /etc/config/wireless <<'UCI'
+config wifi-device 'radio0'
+	option type 'mac80211'
+	option band '2g'
+	option disabled '1'
+config wifi-iface 'default_radio0'
+	option device 'radio0'
+	option network 'lan'
+	option mode 'ap'
+	option ssid 'OpenWrt'
+	option encryption 'none'
+UCI
+cat > /etc/config/firewall <<'UCI'
+config defaults
+	option syn_flood '1'
+UCI
+rm -f /etc/d01-paired
+uci delete d01-plc.settings.role 2>/dev/null || true
+uci commit d01-plc
+sh /tmp/repo_99_d01_custom
+[ "$(uci -q get system.@system[0].hostname)" = "MiWiFi-D01" ]
+[ "$(uci -q get system.@system[0].timezone)" = "CST-8" ]
+[ "$(uci -q get network.lan.ipaddr)" = "192.168.31.1" ]
+[ "$(uci -q get firewall.@defaults[0].flow_offloading)" = "1" ]
+[ "$(uci -q get wireless.default_radio0.encryption)" = "none" ]
+uci -q get wireless.default_radio0.ssid | grep -q '^MiWiFi-D01'
+echo "[PASS] 99-d01-custom initialized fresh factory state"
+
+# 10b. 主 D01 升级态（静态非默认 IP + bat0 + role=main + 加密 ap_5g）
+cat > /etc/config/system <<'UCI'
+config system
+	option hostname 'D01-MAIN'
+	option zonename 'Asia/Shanghai'
+	option timezone 'CST-8'
+UCI
+cat > /etc/config/network <<'UCI'
+config interface 'lan'
+	option device 'br-lan'
+	option proto 'static'
+	option ipaddr '192.168.1.2'
+	option netmask '255.255.255.0'
+config interface 'bat0'
+	option proto 'batadv'
+UCI
+cat > /etc/config/wireless <<'UCI'
+config wifi-device 'radio1'
+	option type 'mac80211'
+	option band '5g'
+	option country 'CN'
+	option disabled '0'
+config wifi-iface 'ap_5g'
+	option device 'radio1'
+	option mode 'ap'
+	option ssid 'MyHome'
+	option encryption 'psk2'
+	option key 'Secret123'
+UCI
+uci set d01-plc.settings.role='main'
+uci commit d01-plc
+sh /tmp/repo_99_d01_custom
+[ "$(uci -q get system.@system[0].hostname)" = "D01-MAIN" ]
+[ "$(uci -q get network.lan.ipaddr)" = "192.168.1.2" ]
+[ "$(uci -q get wireless.ap_5g.ssid)" = "MyHome" ]
+[ -z "$(uci -q get wireless.default_radio1.ssid)" ]
+echo "[PASS] 99-d01-custom preserved main D01 config on sysupgrade"
+
+# 10c. 副 D01 升级态（dhcp 客户端无 ipaddr + /etc/d01-paired + D01-BEEF）
+cat > /etc/config/system <<'UCI'
+config system
+	option hostname 'D01-BEEF'
+	option zonename 'Asia/Shanghai'
+	option timezone 'CST-8'
+UCI
+cat > /etc/config/network <<'UCI'
+config interface 'lan'
+	option device 'br-lan'
+	option proto 'dhcp'
+config interface 'bat0'
+	option proto 'batadv'
+UCI
+touch /etc/d01-paired
+uci set d01-plc.settings.role='satellite'
+uci commit d01-plc
+sh /tmp/repo_99_d01_custom
+[ "$(uci -q get system.@system[0].hostname)" = "D01-BEEF" ]
+[ "$(uci -q get network.lan.proto)" = "dhcp" ]
+[ -z "$(uci -q get network.lan.ipaddr)" ]
+echo "[PASS] 99-d01-custom preserved satellite D01 DHCP mode on sysupgrade"
+
+# 10d. 普通路由模式手动改过 IP/Wi-Fi 升级态（无 bat0/无 role/无 d01-paired）
+rm -f /etc/d01-paired
+uci delete d01-plc.settings.role 2>/dev/null || true
+uci commit d01-plc
+cat > /etc/config/system <<'UCI'
+config system
+	option hostname 'MyRouter'
+	option zonename 'Asia/Shanghai'
+	option timezone 'CST-8'
+UCI
+cat > /etc/config/network <<'UCI'
+config interface 'lan'
+	option device 'br-lan'
+	option proto 'static'
+	option ipaddr '192.168.50.1'
+	option netmask '255.255.255.0'
+UCI
+cat > /etc/config/wireless <<'UCI'
+config wifi-device 'radio0'
+	option type 'mac80211'
+	option band '2g'
+	option country 'CN'
+	option disabled '0'
+config wifi-iface 'default_radio0'
+	option device 'radio0'
+	option mode 'ap'
+	option ssid 'MyWifi'
+	option encryption 'psk2'
+	option key 'Pass12345'
+UCI
+sh /tmp/repo_99_d01_custom
+[ "$(uci -q get system.@system[0].hostname)" = "MyRouter" ]
+[ "$(uci -q get network.lan.ipaddr)" = "192.168.50.1" ]
+[ "$(uci -q get wireless.default_radio0.ssid)" = "MyWifi" ]
+[ "$(uci -q get wireless.default_radio0.encryption)" = "psk2" ]
+echo "[PASS] 99-d01-custom preserved customized standalone router config"
 
 echo ""
 echo "=== OpenWrt 容器端到端测试全部通过 ==="

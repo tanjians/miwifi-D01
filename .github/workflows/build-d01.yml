@@ -95,7 +95,7 @@ jobs:
 
           # 注入自定义默认 LAN IP
           LAN_IP="${{ inputs.lan_ip || '192.168.31.1' }}"
-          sed -i "s|192.168.31.1|${LAN_IP}|g" openwrt/files/etc/uci-defaults/99-d01-custom
+          sed -i "s|^DEFAULT_LAN_IP=.*|DEFAULT_LAN_IP=\"${LAN_IP}\"|" openwrt/files/etc/uci-defaults/99-d01-custom
 
           cat configs/d01-base.config > openwrt/.config
           if [ "${{ inputs.enable_extra }}" = "true" ]; then
