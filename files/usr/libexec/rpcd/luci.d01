@@ -153,10 +153,13 @@ list_methods() {
 
 do_status() {
 	local bat_if="" bat_n="" bat_o="" bat_tg=""
-	local plc_iface plc_enabled plc_running=0 plc_out=""
+	local plc_iface plc_enabled plc_running=0 plc_out="" plc_m_out=""
 	local dhcp_ignore mode="router"
 	local has_bat0=0 has_wired=0 has_plc=0 has_wifi_mesh=0
 	local wired_dev="" plc_dev="" plc_thr="" lan_ip="" gateway=""
+	local wired_speed="" plc_tx_rate="" plc_rx_rate=""
+	local wifi_mesh_if="" wifi_signal="" wifi_tx_rate="" wifi_rx_rate=""
+	local primary_if=""
 
 	plc_iface=$(get_plc_iface)
 	plc_enabled=$(uci -q get d01-plc.settings.enabled)
@@ -165,6 +168,23 @@ do_status() {
 		plc_running=1
 	fi
 	plc_out=$(get_plc_tool_output "$plc_iface")
+
+	# Parse PLC PHY TX/RX rates if present (try plctool -m fallback when needed)
+	if [ -n "$plc_out" ]; then
+		plc_tx_rate=$(echo "$plc_out" | awk 'BEGIN{IGNORECASE=1} /tx/ && /[0-9]+(\.[0-9]+)?[[:space:]]*(mbps|mbit)/ { if (match($0, /[0-9]+(\.[0-9]+)?/)) { print substr($0, RSTART, RLENGTH); exit } }')
+		plc_rx_rate=$(echo "$plc_out" | awk 'BEGIN{IGNORECASE=1} /rx/ && /[0-9]+(\.[0-9]+)?[[:space:]]*(mbps|mbit)/ { if (match($0, /[0-9]+(\.[0-9]+)?/)) { print substr($0, RSTART, RLENGTH); exit } }')
+	fi
+	if [ -z "$plc_tx_rate" ] && [ -z "$plc_rx_rate" ] && [ "$plc_running" = "1" ] && command -v plctool >/dev/null 2>&1; then
+		local plc_master="$plc_iface"
+		if [ -e "/sys/class/net/$plc_master/master" ]; then
+			plc_master=$(basename "$(readlink "/sys/class/net/$plc_master/master")")
+		fi
+		plc_m_out=$(plctool -i "$plc_master" -m 2>/dev/null || true)
+		if [ -n "$plc_m_out" ]; then
+			plc_tx_rate=$(echo "$plc_m_out" | awk 'BEGIN{IGNORECASE=1} /tx/ && /[0-9]+(\.[0-9]+)?[[:space:]]*(mbps|mbit)/ { if (match($0, /[0-9]+(\.[0-9]+)?/)) { print substr($0, RSTART, RLENGTH); exit } }')
+			plc_rx_rate=$(echo "$plc_m_out" | awk 'BEGIN{IGNORECASE=1} /rx/ && /[0-9]+(\.[0-9]+)?[[:space:]]*(mbps|mbit)/ { if (match($0, /[0-9]+(\.[0-9]+)?/)) { print substr($0, RSTART, RLENGTH); exit } }')
+		fi
+	fi
 
 	dhcp_ignore=$(uci -q get dhcp.lan.ignore)
 	lan_ip=$(uci -q get network.lan.ipaddr)
@@ -181,7 +201,13 @@ do_status() {
 
 	if [ "$(uci -q get network.mesh_wired.proto)" = "batadv_hardif" ]; then
 		wired_dev=$(uci -q get network.mesh_wired.device)
-		[ -n "$wired_dev" ] && has_wired=1
+		if [ -n "$wired_dev" ]; then
+			has_wired=1
+			if [ "$(cat "/sys/class/net/$wired_dev/carrier" 2>/dev/null)" = "1" ]; then
+				wired_speed=$(cat "/sys/class/net/$wired_dev/speed" 2>/dev/null || true)
+				case "$wired_speed" in ''|*[!0-9]*) wired_speed="" ;; esac
+			fi
+		fi
 	fi
 	if [ "$(uci -q get network.mesh_plc.proto)" = "batadv_hardif" ]; then
 		plc_dev=$(uci -q get network.mesh_plc.device)
@@ -197,6 +223,34 @@ do_status() {
 		bat_n=$(batctl n 2>&1)
 		bat_o=$(batctl o 2>&1)
 		bat_tg=$(batctl tg 2>&1)
+
+		# Preferred outgoing interface from batctl o (line starting with '*')
+		primary_if=$(echo "$bat_o" | awk '/^[[:space:]]*\*/ {
+			for (i = 2; i <= NF; i++) {
+				if ($i ~ /^\[.*\]$/) {
+					gsub(/^\[|\]$/, "", $i)
+					print $i
+					exit
+				}
+			}
+		}')
+
+		# Detect wireless mesh interface from batctl if
+		wifi_mesh_if=$(echo "$bat_if" | awk -F: -v wd="$wired_dev" -v pd="$plc_dev" '
+			{
+				n = $1; gsub(/^[[:space:]]+|[[:space:]]+$/, "", n)
+				if (n != "" && n != wd && n != pd && (n ~ /mesh|phy|wlan/)) { print n; exit }
+			}')
+	fi
+
+	if [ -n "$wifi_mesh_if" ] && command -v iw >/dev/null 2>&1; then
+		local st_out
+		st_out=$(iw dev "$wifi_mesh_if" station dump 2>/dev/null || true)
+		if [ -n "$st_out" ]; then
+			wifi_signal=$(echo "$st_out" | awk '/signal:/ { print $2; exit }')
+			wifi_tx_rate=$(echo "$st_out" | awk '/tx bitrate:/ { print $3; exit }')
+			wifi_rx_rate=$(echo "$st_out" | awk '/rx bitrate:/ { print $3; exit }')
+		fi
 	fi
 
 	local led_eval="" led_state="normal" led_color="blue" led_mode="solid"
@@ -214,6 +268,14 @@ do_status() {
 	json_add_string "led_state" "${led_state:-normal}"
 	json_add_string "led_color" "${led_color:-blue}"
 	json_add_string "led_mode" "${led_mode:-solid}"
+	json_add_string "primary_if" "${primary_if:-}"
+	json_add_string "wired_speed" "${wired_speed:-}"
+	json_add_string "plc_tx_rate" "${plc_tx_rate:-}"
+	json_add_string "plc_rx_rate" "${plc_rx_rate:-}"
+	json_add_string "wifi_mesh_if" "${wifi_mesh_if:-}"
+	json_add_string "wifi_signal" "${wifi_signal:-}"
+	json_add_string "wifi_tx_rate" "${wifi_tx_rate:-}"
+	json_add_string "wifi_rx_rate" "${wifi_rx_rate:-}"
 	json_add_string "hostname" "$(uci -q get system.@system[0].hostname || hostname)"
 	json_add_string "lan_ip" "${lan_ip:-}"
 	json_add_string "gateway" "${gateway:-}"

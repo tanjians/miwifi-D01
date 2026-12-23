@@ -70,13 +70,19 @@ function ledModeLabel(mode) {
 	return '常亮';
 }
 
-function linkCard(title, subtitle, stateText, color) {
+function linkCard(title, subtitle, stateText, color, isPrimary) {
+	var stateNodes = [ E('span', {}, stateText) ];
+	if (isPrimary) {
+		stateNodes.push(E('span', {
+			'style': 'margin-left:8px;padding:1px 6px;border-radius:4px;font-size:0.75em;font-weight:600;background:#dbeafe;color:#1d4ed8;vertical-align:middle;'
+		}, '★ 主用'));
+	}
 	return E('div', {
 		'class': 'cbi-section',
 		'style': 'flex:1 1 220px;margin:0;padding:12px 16px;border-left:4px solid ' + color + ';'
 	}, [
 		E('div', { 'style': 'font-weight:600;font-size:1.05em;margin-bottom:4px;' }, title),
-		E('div', { 'style': 'font-size:1.15em;font-weight:700;color:' + color + ';margin-bottom:4px;' }, stateText),
+		E('div', { 'style': 'font-size:1.15em;font-weight:700;color:' + color + ';margin-bottom:4px;' }, stateNodes),
 		E('div', { 'style': 'opacity:0.75;font-size:0.9em;' }, subtitle)
 	]);
 }
@@ -122,14 +128,19 @@ function parseBatIfState(batIfText, devHint) {
 function renderStatus(container, data) {
 	var mode = data.mode || 'router';
 	var batIf = data.bat_if || '';
+	var primaryIf = data.primary_if || '';
 
 	var wiredState = '未启用（副节点常规模式）';
 	var wiredColor = '#6b7280';
+	var wiredPrimary = false;
+	var wiredSub = '副节点无有线直连时无需开启';
 	if (data.has_wired) {
 		var ws = parseBatIfState(batIf, data.wired_dev);
+		wiredSub = '接口：' + data.wired_dev + (data.wired_speed ? (' · 协商 ' + data.wired_speed + ' Mbit/s') : '');
 		if (ws === 'active') {
 			wiredState = '已连接 (active)';
 			wiredColor = '#16a34a';
+			wiredPrimary = primaryIf && primaryIf === data.wired_dev;
 		} else {
 			wiredState = '未连通 / down';
 			wiredColor = '#dc2626';
@@ -138,11 +149,23 @@ function renderStatus(container, data) {
 
 	var plcState = '未加入 bat0';
 	var plcColor = '#6b7280';
+	var plcPrimary = false;
+	var plcName = data.plc_dev || data.plc_iface || 'plc0';
+	var plcSub = plcName;
+	if (data.plc_tx_rate || data.plc_rx_rate) {
+		plcSub += ' · PHY TX ' + (data.plc_tx_rate || '-') + ' / RX ' + (data.plc_rx_rate || '-') + ' Mbit/s';
+	}
+	if (data.plc_throughput) {
+		plcSub += ' · 权重 ' + data.plc_throughput;
+	} else if (!data.plc_tx_rate && !data.plc_rx_rate) {
+		plcSub += ' · 无对端 PHY 速率';
+	}
 	if (data.has_plc) {
 		var ps = parseBatIfState(batIf, data.plc_dev);
 		if (data.plc_running && ps === 'active') {
 			plcState = '运行中 (active)';
 			plcColor = '#16a34a';
+			plcPrimary = primaryIf && primaryIf === data.plc_dev;
 		} else if (data.plc_running) {
 			plcState = '服务运行中（待对端）';
 			plcColor = '#d97706';
@@ -157,11 +180,22 @@ function renderStatus(container, data) {
 
 	var wifiState = '未启用';
 	var wifiColor = '#6b7280';
+	var wifiPrimary = false;
+	var wifiSub = 'mesh_fwding=0（交由 bat0 选路）';
 	if (data.has_wifi_mesh) {
 		var ms = parseBatIfState(batIf, null);
+		var rateParts = [];
+		if (data.wifi_signal) rateParts.push(data.wifi_signal + ' dBm');
+		if (data.wifi_tx_rate || data.wifi_rx_rate) {
+			rateParts.push('TX ' + (data.wifi_tx_rate || '-') + ' / RX ' + (data.wifi_rx_rate || '-') + ' Mbit/s');
+		}
+		if (rateParts.length > 0) {
+			wifiSub = rateParts.join(' · ');
+		}
 		if (ms === 'active') {
-			wifiState = '已连接 (active)';
-			wifiColor = '#16a34a';
+			wifiState = data.led_state === 'weak' ? '弱链路 (active)' : '已连接 (active)';
+			wifiColor = data.led_state === 'weak' ? '#9333ea' : '#16a34a';
+			wifiPrimary = primaryIf && data.wifi_mesh_if && primaryIf === data.wifi_mesh_if;
 		} else {
 			wifiState = '等待邻居 / down';
 			wifiColor = '#d97706';
@@ -171,11 +205,11 @@ function renderStatus(container, data) {
 	var overviewRow = E('div', {
 		'style': 'display:flex;flex-wrap:wrap;gap:12px;margin-bottom:16px;'
 	}, [
-		linkCard('当前工作模式', '节点：' + (data.hostname || '-') + '  IP：' + (data.lan_ip || '-'), modeLabel(mode), mode === 'dumb_ap_mesh' ? '#2563eb' : '#6b7280'),
+		linkCard('当前工作模式', '节点：' + (data.hostname || '-') + '  IP：' + (data.lan_ip || '-'), modeLabel(mode), mode === 'dumb_ap_mesh' ? '#2563eb' : '#6b7280', false),
 		ledStatusCard(data),
-		linkCard('有线回程 (mesh_wired)', data.has_wired ? ('接口：' + data.wired_dev) : '副节点无有线直连时无需开启', wiredState, wiredColor),
-		linkCard('PLC 电力线 (mesh_plc)', (data.plc_dev || data.plc_iface || 'plc0') + (data.plc_throughput ? (' · 权重 ' + data.plc_throughput) : ''), plcState, plcColor),
-		linkCard('无线回程 (802.11s)', 'mesh_fwding=0（交由 bat0 选路）', wifiState, wifiColor)
+		linkCard('有线回程 (mesh_wired)', wiredSub, wiredState, wiredColor, wiredPrimary),
+		linkCard('PLC 电力线 (mesh_plc)', plcSub, plcState, plcColor, plcPrimary),
+		linkCard('无线回程 (802.11s)', wifiSub, wifiState, wifiColor, wifiPrimary)
 	]);
 
 	var btnRow = E('div', { 'style': 'margin-bottom:16px;display:flex;gap:8px;flex-wrap:wrap;' }, [
