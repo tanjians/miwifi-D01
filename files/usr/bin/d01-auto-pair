@@ -125,7 +125,8 @@ apply_joined_profile() {
 	uci set network.mesh_plc.master='bat0'
 	uci set network.mesh_plc.device='plc0'
 	uci set network.mesh_plc.throughput_override="$plc_throughput"
-	uci set network.mesh_plc.mtu='1560'
+	# Do not set MTU 1560 on plc0: QCA7550 drops >1500B frames (Path MTU blackhole).
+	# Keep plc0 at 1500 and rely on bat0 fragmentation='1'.
 
 	uci delete network.mesh_wifi 2>/dev/null || true
 	uci set network.mesh_wifi='interface'

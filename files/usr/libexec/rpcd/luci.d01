@@ -430,7 +430,7 @@ do_get_wizard() {
 		enable_plc=1
 		plc_dev=$(uci -q get network.mesh_plc.device)
 		plc_throughput=$(uci -q get network.mesh_plc.throughput_override)
-		[ "$(uci -q get network.mesh_plc.mtu)" = "1560" ] && enable_mtu_1560=1 || enable_mtu_1560=0
+		[ "$(uci -q get network.mesh_wifi.mtu)" = "1560" -o "$(uci -q get network.mesh_wired.mtu)" = "1560" ] && enable_mtu_1560=1 || enable_mtu_1560=0
 	else
 		plc_dev=$(get_plc_iface)
 	fi
@@ -716,7 +716,8 @@ do_apply_wizard() {
 		uci set network.mesh_plc.master='bat0'
 		uci set network.mesh_plc.device="$plc_dev"
 		uci set network.mesh_plc.throughput_override="$plc_throughput"
-		[ "$enable_mtu_1560" = "1" ] && uci set network.mesh_plc.mtu='1560'
+		# Do not set MTU 1560 on plc0: QCA7550 drops >1500B frames (Path MTU blackhole).
+		# Rely on bat0 fragmentation='1' for PLC traffic.
 
 		uci set d01-plc.settings='d01-plc'
 		uci set d01-plc.settings.enabled='1'
