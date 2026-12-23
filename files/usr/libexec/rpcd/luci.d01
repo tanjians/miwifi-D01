@@ -911,6 +911,7 @@ start_pair_wifi() {
 	uci set dhcp.d01pair.start='10'
 	uci set dhcp.d01pair.limit='20'
 	uci set dhcp.d01pair.leasetime='5m'
+	uci set dhcp.d01pair.dhcpv4='server'
 	uci set dhcp.d01pair.force='1'
 	uci commit dhcp
 
@@ -950,10 +951,22 @@ start_pair_wifi() {
 		ubus call network reload >/dev/null 2>&1 || true
 	fi
 	command -v wifi >/dev/null 2>&1 && wifi reload "$r" >/dev/null 2>&1 || true
-	[ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
-	# Use restart so dnsmasq binds to the newly created d01pair interface;
-	# in Dumb AP mode dhcp.lan.ignore='1' prevents DHCP replies on br-lan.
-	[ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+	# Wait until d01pair actually has IPv4 up before restarting dnsmasq,
+	# otherwise OpenWrt omits the dhcp-range for d01pair from dnsmasq.conf.
+	# In Dumb AP mode dhcp.lan.ignore='1' keeps no-dhcp-interface=br-lan.
+	(
+		i=0
+		while [ "$i" -lt 15 ]; do
+			if command -v ubus >/dev/null 2>&1 \
+				&& ubus call network.interface.d01pair status 2>/dev/null | grep -q "\"address\": \"${PAIR_IP}\""; then
+				break
+			fi
+			sleep 1
+			i=$((i + 1))
+		done
+		[ -x /etc/init.d/firewall ] && /etc/init.d/firewall reload >/dev/null 2>&1 || true
+		[ -x /etc/init.d/dnsmasq ] && /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+	) >/dev/null 2>&1 &
 }
 
 stop_pair_wifi() {
