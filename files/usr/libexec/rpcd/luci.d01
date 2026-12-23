@@ -201,6 +201,9 @@ do_status() {
 
 	dhcp_ignore=$(uci -q get dhcp.lan.ignore)
 	lan_ip=$(uci -q get network.lan.ipaddr)
+	if [ -z "$lan_ip" ]; then
+		lan_ip=$(ip -4 addr show dev br-lan 2>/dev/null | awk '/inet / { sub(/\/.*/, "", $2); print $2; exit }')
+	fi
 	gateway=$(uci -q get network.lan.gateway)
 
 	if [ "$(uci -q get network.bat0.proto)" = "batadv" ]; then
@@ -237,14 +240,13 @@ do_status() {
 		bat_o=$(batctl o 2>&1)
 		bat_tg=$(batctl tg 2>&1)
 
-		# Preferred outgoing interface from batctl o (line starting with '*')
+		# Preferred outgoing interface from batctl o (line starting with '*'), handles padded '[      plc0]'
 		primary_if=$(echo "$bat_o" | awk '/^[[:space:]]*\*/ {
-			for (i = 2; i <= NF; i++) {
-				if ($i ~ /^\[.*\]$/) {
-					gsub(/^\[|\]$/, "", $i)
-					print $i
-					exit
-				}
+			if (match($0, /\[[^]]+\]/)) {
+				s = substr($0, RSTART + 1, RLENGTH - 2)
+				gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
+				print s
+				exit
 			}
 		}')
 
